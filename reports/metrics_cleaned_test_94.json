@@ -1,0 +1,90 @@
+{
+  "tag": "cleaned_test_94",
+  "test_dir": "C:\\Users\\MyBook Hype AMD\\Documents\\AIOTbinus\\dataset\\cleaned_kangkung_dataset\\test",
+  "evaluated_at": "2026-12-08 19:55:01",
+  "num_samples": 94,
+  "multi_class_metrics": {
+    "accuracy": 1.0,
+    "macro_f1": 1.0,
+    "weighted_f1": 1.0,
+    "confusion_matrix_4x4": [
+      [
+        36,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        19,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        21,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        18
+      ]
+    ],
+    "class_labels": [
+      "0_Healthy_Leaf",
+      "1_Yellow_Leaf_Chlorosis",
+      "2_White_Blister_Brontok",
+      "3_Brown_Rust_Necrosis"
+    ],
+    "per_class": {
+      "0_Healthy_Leaf": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 36
+      },
+      "1_Yellow_Leaf_Chlorosis": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 19
+      },
+      "2_White_Blister_Brontok": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 21
+      },
+      "3_Brown_Rust_Necrosis": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 18
+      }
+    }
+  },
+  "binary_screening_metrics": {
+    "confusion_matrix_2x2_Healthy_vs_Diseased": {
+      "TN": 36,
+      "FP": 0,
+      "FN": 0,
+      "TP": 58
+    },
+    "binary_accuracy": 1.0,
+    "healthy_specificity": 1.0,
+    "healthy_false_positive_rate": 0.0,
+    "disease_sensitivity_recall": 1.0,
+    "disease_precision": 1.0,
+    "disease_f1": 1.0
+  },
+  "operational_diagnostics": {
+    "mean_latency_ms": 90.0,
+    "p95_latency_ms": 124.72,
+    "mean_severity_on_healthy_pct": 0.0,
+    "mean_severity_on_diseased_pct": 27.35
+  },
+  "error_cases": []
+}

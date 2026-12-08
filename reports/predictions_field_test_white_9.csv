@@ -1,0 +1,10 @@
+filename,true_class,pred_class,true_binary,pred_binary,gating_conf_pct,severity_pct,total_leaf_px,lesion_px,removed_speckles,removed_shadows,latency_ms,correct_4cls,correct_binary
+IMG_20261208_152220.jpg,0_Healthy_Leaf,0_Healthy_Leaf,Healthy,Healthy,99.8,0.0,9093,0,3,0,658.9,True,True
+IMG_20261208_152306.jpg,0_Healthy_Leaf,0_Healthy_Leaf,Healthy,Healthy,96.5,0.0,10069,0,2,0,331.5,True,True
+IMG_20261208_151002.jpg,1_Yellow_Leaf_Chlorosis,1_Yellow_Leaf_Chlorosis,Diseased,Diseased_Indication,82.58,0.39,11809,46,11,0,412.6,True,True
+IMG_20261208_151615.jpg,1_Yellow_Leaf_Chlorosis,1_Yellow_Leaf_Chlorosis,Diseased,Diseased_Indication,99.6,1.42,8540,121,1,0,213.5,True,True
+IMG_20261208_151639.jpg,1_Yellow_Leaf_Chlorosis,1_Yellow_Leaf_Chlorosis,Diseased,Diseased_Indication,87.25,1.62,7277,118,1,0,185.3,True,True
+IMG_20261208_161601.jpg,1_Yellow_Leaf_Chlorosis,1_Yellow_Leaf_Chlorosis,Diseased,Diseased_Indication,99.6,2.4,8011,192,1,0,194.3,True,True
+IMG_20261208_151238.jpg,2_White_Blister_Brontok,2_White_Blister_Brontok,Diseased,Diseased_Indication,99.6,2.61,5403,141,16,0,219.3,True,True
+IMG_20261208_161527.jpg,2_White_Blister_Brontok,2_White_Blister_Brontok,Diseased,Diseased_Indication,94.88,1.65,5821,96,8,0,180.7,True,True
+IMG_20261208_161233.jpg,3_Brown_Rust_Necrosis,3_Brown_Rust_Necrosis,Diseased,Diseased_Indication,99.47,4.0,4823,193,2,0,181.0,True,True

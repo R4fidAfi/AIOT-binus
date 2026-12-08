@@ -17,13 +17,17 @@ edge_backend/*.db
 dataset/
 *.zip
 
-# Local Webcam Captures
+# Local Webcam Captures & Runtime Logs
 captures/*.jpg
 captures/*.png
 edge_backend/captures/*.jpg
 edge_backend/captures/*.png
+edge_backend/sensor_telemetry.csv
 !captures/.gitkeep
 !edge_backend/captures/.gitkeep
+
+# Training Feature Cache (regenerated locally by ai_pipeline scripts)
+ai_pipeline/.cache/
 
 # IDE & OS Files
 .vscode/

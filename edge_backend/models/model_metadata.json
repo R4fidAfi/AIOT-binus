@@ -1,0 +1,20 @@
+{
+  "model_file": "mobilenetv2_gating.onnx",
+  "trained_at": "2026-12-08 19:49:32",
+  "dataset_dir": "dataset\\cleaned_kangkung_dataset",
+  "train_images": 1151,
+  "valid_images": 94,
+  "classes": [
+    "0_Healthy_Leaf",
+    "1_Yellow_Leaf_Chlorosis",
+    "2_White_Blister_Brontok",
+    "3_Brown_Rust_Necrosis"
+  ],
+  "input_preprocessing_mode": "roi",
+  "regularization_C": 0.05,
+  "valid_accuracy": 1.0,
+  "valid_macro_f1": 1.0,
+  "onnx_cv2_parity_max_diff": 1e-07,
+  "elapsed_sec": 245.19,
+  "test_set_held_out": true
+}
