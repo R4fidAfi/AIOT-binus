@@ -67,8 +67,15 @@ sudo systemctl daemon-reload
 sudo systemctl enable uno-q-usb-host.service
 sudo systemctl restart uno-q-usb-host.service || true
 
-# 5. Create systemd service so server auto-starts on boot (power-on)
-echo "[5/5] Configuring systemd auto-start service (${SERVICE_NAME}.service)..."
+# 5. Configure Wi-Fi Hotspot Priority & Anti-Public-WiFi Guard
+echo "[5/6] Configuring Wi-Fi Hotspot Priority Guard (prevents venue/campus public Wi-Fi hijack)..."
+if [ -f "${APP_DIR}/uno_q_wifi_priority.sh" ]; then
+  chmod +x "${APP_DIR}/uno_q_wifi_priority.sh"
+  bash "${APP_DIR}/uno_q_wifi_priority.sh" || echo "Peringatan: Konfigurasi Wi-Fi guard dilewati (cek nmcli)."
+fi
+
+# 6. Create systemd service so server auto-starts on boot (power-on)
+echo "[6/6] Configuring systemd auto-start service (${SERVICE_NAME}.service)..."
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 
 sudo bash -c "cat > ${SERVICE_FILE}" <<EOF
