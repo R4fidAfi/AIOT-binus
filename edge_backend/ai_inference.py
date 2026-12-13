@@ -439,7 +439,10 @@ class FiveStageVisionPipeline:
         # Detect whether image is an isolated tabletop/casing leaf stage (white tissue, matte-black, or grey box)
         # so relative tabletop detectors NEVER misfire on multi-leaf sunlit outdoor pots.
         is_isolated_stage = False
-        if total_leaf_px < 26000 and bgr_norm is not None:
+        is_uniform_closeup = False
+        w_ratio = 0.0
+        b_ratio = 0.0
+        if total_leaf_px < 46000 and bgr_norm is not None:
             hsv_full = cv2.cvtColor(bgr_norm, cv2.COLOR_BGR2HSV)
             _, sf_c, vf_c = cv2.split(hsv_full)
             af_c = lab_norm[:, :, 1]
@@ -450,7 +453,16 @@ class FiveStageVisionPipeline:
             w_ratio = float(np.count_nonzero(bright_f | (neut_f & (vf_c >= 95)))) / float(roi_mask.size)
             b_ratio = float(np.count_nonzero(dark_f)) / float(roi_mask.size)
             c_ratio = float(np.count_nonzero(bright_f | neut_f | dark_f)) / float(roi_mask.size)
-            is_isolated_stage = (w_ratio > 0.62) or (b_ratio > 0.55) or (total_leaf_px < 10000 and c_ratio > 0.65)
+            paper_ratio = float(np.count_nonzero((sf_c < 34) & (vf_c >= 165))) / float(roi_mask.size)
+            digital_cutout_ratio = float(np.count_nonzero((vf_c >= 250) & (sf_c <= 4))) / float(roi_mask.size)
+            if total_leaf_px < 26000:
+                is_isolated_stage = (w_ratio > 0.62) or (b_ratio > 0.55) or (total_leaf_px < 10000 and c_ratio > 0.65)
+            is_uniform_closeup = (
+                (not is_isolated_stage)
+                and (total_leaf_px >= 20000)
+                and (med_s <= 175.0)
+                and (((paper_ratio >= 0.40) and (digital_cutout_ratio < 0.25)) or (b_ratio >= 0.50))
+            )
 
         if is_isolated_stage or total_leaf_px < 10000:
             white_erode = cv2.erode(
@@ -475,9 +487,9 @@ class FiveStageVisionPipeline:
                 return np.zeros_like(roi_mask, dtype=np.uint8)
 
             halo_l_min = max(100.0 if relax_dark_leaf else 112.0, med_l + 15.0)
-            halo_s_max = max(36.0, min(122.0 if relax_dark_leaf else 118.0, med_s - 26.0))
+            halo_s_max = max(36.0, min(116.0, med_s - 26.0))
             halo_a_min = max(110.5 if relax_dark_leaf else 111.5, med_a + 0.5)
-            halo_b_max = max(165.0, med_b + 7.5)
+            halo_b_max = max(162.0, med_b + 5.0)
 
             creamy_halo = (
                 white_zone
@@ -485,6 +497,8 @@ class FiveStageVisionPipeline:
                 & (s_chan <= halo_s_max)
                 & (a_chan >= halo_a_min)
                 & (b_chan <= halo_b_max)
+                & ((b_chan <= 159.5) | (s_chan <= 74))
+                & (~((h_chan <= 28) & (b_chan >= 153.5) & (s_chan >= 64)))
             )
             halo_union = (valid_seeds | creamy_halo).astype(np.uint8) * 255
             _, h_labels, _, _ = cv2.connectedComponentsWithStats(halo_union, connectivity=8)
@@ -508,45 +522,38 @@ class FiveStageVisionPipeline:
             white_core = (
                 white_zone_init
                 & (l_chan >= max(118.0, med_l + 24.0))
-                & (s_chan <= max(28.0, min(88.0, med_s - 45.0)))
+                & (s_chan <= max(28.0, min(86.0, med_s - 45.0)))
                 & (a_chan >= max(113.5, med_a + 3.2))
-                & (b_chan <= max(152.0, med_b + 2.5))
+                & (b_chan <= max(148.0, min(157.5, med_b + 1.0)))
+                & ((b_chan <= med_b - 2.0) | (s_chan <= 62))
+                & (~((h_chan <= 28) & (b_chan >= 153.5) & (s_chan >= 64)))
             )
             white_pustule_raw = _expand_brontok_hysteresis(white_abs | white_core, min_seed_cc=6)
         else:
+            white_core = np.zeros_like(white_abs, dtype=bool)
             white_pustule_raw = white_abs.astype(np.uint8) * 255
         strict_chalk_px = int(np.count_nonzero(white_abs & (white_pustule_raw > 0)))
 
-        # 2. Yellow Leaf Chlorosis ('1_Yellow_Leaf_Chlorosis')
-        # Global thresholds preserve Roboflow canopies while preventing chartreuse healthy undersides
-        yc_h_max = 33 if is_isolated_stage else 36
-        yc_abs = (
-            inside_leaf
-            & (h_chan >= 15)
-            & (h_chan <= yc_h_max)
-            & (s_chan >= 125)
-            & (v_chan >= 75)
-            & (a_chan >= 108.5)
-            & (b_chan >= 156)
-        )
-        if is_isolated_stage:
-            yc_loc = (
-                inside_leaf
-                & (h_chan >= 17)
-                & (h_chan <= min(38.0, med_h - 5.0))
-                & (l_chan >= med_l + 28.0)
-                & (s_chan >= 110)
-                & (a_chan >= max(109.5, med_a + 1.5))
-                & (b_chan >= max(161.0, med_b + 4.0))
-            )
-            chlorotic_raw = (yc_abs | yc_loc).astype(np.uint8) * 255
-        else:
-            chlorotic_raw = yc_abs.astype(np.uint8) * 255
+        # 2 & 3. Compute Red-to-Yellow CIELAB ratio & Brown/Yellow masks cleanly
+        red_ratio = (a_chan - 128.0) / np.maximum(1.0, b_chan - 128.0)
 
         # 3. Brown Rust / Necrotic Spots ('3_Brown_Rust_Necrosis' / Cercospora)
+        # Require reddish hue or red-shifted CIELAB ratio so dim golden-yellow leaves never paint as brown
         br_abs = inside_leaf & (
-            ((a_chan >= 126) & (l_chan >= 22) & (l_chan <= 160) & ((h_chan <= 25) | (h_chan >= 156)))
-            | ((v_chan < 86) & (v_chan > 16) & (a_chan >= 124) & (s_chan >= 24) & (h_chan <= 28))
+            ((a_chan >= 126) & (l_chan >= 22) & (l_chan <= 160) & (
+                (h_chan <= 16)
+                | (h_chan >= 156)
+                | ((h_chan <= 20) & ((a_chan >= 142) | ((b_chan <= 165) & (red_ratio >= 0.28))))
+                | ((h_chan <= 24) & (b_chan < 160) & (l_chan < 120) & (red_ratio >= 0.32))
+            ))
+            | (
+                (v_chan < 86) & (v_chan > 16) & (a_chan >= 124) & (s_chan >= 24) & (h_chan <= 28)
+                & (
+                    (not is_isolated_stage)
+                    | ((a_chan >= med_a + 8.0) & (b_chan <= med_b - 3.0) & (l_chan <= med_l - 20.0))
+                    | ((h_chan <= 18) & ((a_chan >= 131) | (b_chan <= med_b - 3.0) | (l_chan <= med_l - 18.0)))
+                )
+            )
         )
         if is_isolated_stage:
             br_dark = (
@@ -561,6 +568,75 @@ class FiveStageVisionPipeline:
             necrotic_raw = (br_abs | br_dark).astype(np.uint8) * 255
         else:
             necrotic_raw = br_abs.astype(np.uint8) * 255
+
+        # 2. Yellow Leaf Chlorosis ('1_Yellow_Leaf_Chlorosis')
+        # Global thresholds preserve Roboflow canopies while catching lemon/bright/dim yellows cleanly
+        yc_h_max = 33 if (is_isolated_stage or is_uniform_closeup) else 36
+        yc_abs = (
+            inside_leaf
+            & (h_chan >= 15)
+            & (s_chan >= 125)
+            & (v_chan >= 75)
+            & (
+                ((h_chan <= yc_h_max) & (a_chan >= 108.5) & (b_chan >= 156))
+                | ((h_chan <= 33) & (a_chan >= 100.0) & (b_chan >= 168) & (v_chan >= 110))
+                | (
+                    (is_isolated_stage | is_uniform_closeup)
+                    & (h_chan <= 35)
+                    & (a_chan >= 99.0)
+                    & (b_chan >= max(188.0, med_b + 26.0))
+                    & (s_chan >= 148)
+                    & (v_chan >= 180)
+                )
+            )
+        )
+        if is_isolated_stage or is_uniform_closeup:
+            yc_loc = (
+                inside_leaf
+                & (h_chan >= 17)
+                & (h_chan <= min(38.0, med_h - 5.0))
+                & (
+                    (
+                        (l_chan >= med_l + 28.0)
+                        & (s_chan >= 110)
+                        & (a_chan >= max(109.5, med_a + 1.5))
+                        & (b_chan >= max(161.0, med_b + 4.0))
+                    )
+                    | (
+                        (h_chan <= 31)
+                        & (l_chan >= max(145.0, med_l + 22.0))
+                        & (s_chan >= 68)
+                        & (a_chan >= 112.0)
+                        & (b_chan >= max(160.0, med_b - 2.0))
+                    )
+                    | (
+                        (h_chan >= 20)
+                        & (h_chan <= 30)
+                        & (l_chan >= max(145.0, med_l + 32.0))
+                        & (s_chan >= 62)
+                        & (a_chan >= 115.0)
+                        & (b_chan >= max(152.0, med_b - 1.5))
+                        & (white_pustule_raw == 0)
+                    )
+                )
+            )
+            dim_y_iso = (
+                inside_leaf
+                & is_isolated_stage
+                & (h_chan >= 18)
+                & (h_chan <= 31)
+                & ((h_chan >= 22) | (s_chan >= 142))
+                & ((h_chan >= 23) | (s_chan >= 126))
+                & (s_chan >= 115)
+                & (v_chan >= 62)
+                & (a_chan >= 116)
+                & (b_chan >= 149)
+                & (red_ratio < 0.26)
+                & (~br_abs)
+            )
+            chlorotic_raw = ((yc_abs | yc_loc | dim_y_iso) & (white_pustule_raw == 0) & (necrotic_raw == 0)).astype(np.uint8) * 255
+        else:
+            chlorotic_raw = (yc_abs & (white_pustule_raw == 0) & (necrotic_raw == 0)).astype(np.uint8) * 255
 
         combined_lesion_raw = cv2.bitwise_or(
             white_pustule_raw, cv2.bitwise_or(chlorotic_raw, necrotic_raw)
@@ -607,12 +683,12 @@ class FiveStageVisionPipeline:
                 continue
 
             candidate_lesion_mask[comp_mask] = 255
-            if w_px >= max(n_px, c_px) and w_px > area * 0.25:
-                cand_white_px += area
-            elif n_px >= c_px:
-                cand_brown_px += area
-            else:
-                cand_yellow_px += area
+            n_comp = (necrotic_raw > 0) & comp_mask
+            w_comp = (white_pustule_raw > 0) & comp_mask & (~n_comp)
+            c_comp = comp_mask & (~n_comp) & (~w_comp)
+            cand_brown_px += int(np.count_nonzero(n_comp))
+            cand_white_px += int(np.count_nonzero(w_comp))
+            cand_yellow_px += int(np.count_nonzero(c_comp))
 
         clean_lesion_px = int(np.count_nonzero(candidate_lesion_mask))
         clean_ratio = float(clean_lesion_px) / float(total_leaf_px)
@@ -665,23 +741,39 @@ class FiveStageVisionPipeline:
                 # 2) If ONNX predicts Healthy with high confidence (>=88%), protect healthy leaves on
                 #    white tissue / sunlit canopies unless an undeniable compact leaf lesion cluster (>=8%) exists.
                 # 3) If ONNX is borderline Healthy (50%-88%), allow verified interior lesion (>=2.0%) to flag.
-                has_white_spot = is_isolated_stage and (
+                has_white_spot = (is_isolated_stage or is_uniform_closeup) and (
                     (p_healthy < 0.75 and cand_white_px >= 25)
                     or (p_healthy >= 0.75 and float(probs[2]) >= 0.15 and cand_white_px >= 25)
-                    or (p_healthy >= 0.75 and (strict_chalk_px >= 40 or (cand_white_px >= 140 and clean_ratio >= 0.025)))
+                    or (p_healthy >= 0.75 and (strict_chalk_px >= 40 or (cand_white_px >= 140 and clean_ratio >= 0.020)))
+                )
+                closeup_chrom_override = (
+                    is_uniform_closeup
+                    and (
+                        (max(cand_yellow_px, cand_brown_px) >= max(350, int(raw_leaf_px * 0.045)))
+                        or (strict_chalk_px >= 250 and cand_white_px >= int(raw_leaf_px * 0.035))
+                    )
                 )
                 color_override = (
                     has_white_spot
+                    or closeup_chrom_override
                     or (p_healthy < 0.88 and clean_ratio >= 0.020)
-                    or (p_healthy >= 0.88 and raw_leaf_px < 20000 and clean_ratio >= 0.080)
+                    or (
+                        p_healthy >= 0.88
+                        and is_isolated_stage
+                        and raw_leaf_px < 20000
+                        and clean_ratio >= 0.014
+                        and clean_lesion_px >= 90
+                    )
+                    or (p_healthy >= 0.88 and (not is_isolated_stage) and raw_leaf_px < 20000 and clean_ratio >= 0.080)
                 )
                 if p_diseased >= 0.50 or color_override:
                     gating_class = "Diseased_Indication"
-                    if is_isolated_stage and cand_white_px >= 35 and cand_white_px >= max(cand_brown_px, cand_yellow_px) * 0.65:
+                    has_white_dom = cand_white_px >= max(35, int(max(cand_brown_px, cand_yellow_px) * 0.65))
+                    if (is_isolated_stage or is_uniform_closeup) and has_white_dom:
                         pred_class_idx = 2
-                    elif is_isolated_stage and float(probs[2]) >= 0.42 and cand_white_px >= 18:
+                    elif (is_isolated_stage or is_uniform_closeup) and float(probs[2]) >= 0.42 and cand_white_px >= max(18, int(cand_yellow_px * 0.18)):
                         pred_class_idx = 2
-                    elif is_isolated_stage and side == "bottom" and strict_chalk_px >= 25 and float(probs[2]) >= 0.22:
+                    elif is_isolated_stage and side == "bottom" and strict_chalk_px >= 25 and float(probs[2]) >= 0.22 and cand_white_px >= int(cand_yellow_px * 0.15):
                         pred_class_idx = 2
                     elif pred_class_idx == 0:
                         if cand_white_px >= max(cand_brown_px, cand_yellow_px) and cand_white_px > 0:
@@ -737,31 +829,35 @@ class FiveStageVisionPipeline:
             or has_verified_white_clusters
             or strong_onnx_disease
         ):
-            # Sync with ONNX White Blister confirmation: recover fine pinpoint + creamy Albugo colonies inside leaf
-            wb_onnx_confirmed = onnx_executed and (
+            # Sync with ONNX White Blister confirmation ONLY when lesion is not predominantly yellow chlorosis
+            yellow_dominant_guard = (cand_yellow_px >= 80) and (cand_white_px <= max(16, int(cand_yellow_px * 0.08)))
+            wb_onnx_confirmed = onnx_executed and (not yellow_dominant_guard) and (
                 float(probs[2]) >= 0.55
                 or (pred_class_idx == 2 and cand_white_px > 0 and float(probs[2]) >= 0.40)
             )
             if wb_onnx_confirmed:
-                relax_wb = float(probs[2]) >= 0.75
-                sync_s_cap = 112.0 if relax_wb else 90.0
+                relax_wb = float(probs[2]) >= 0.75 and cand_yellow_px < 40
+                sync_s_cap = 108.0 if relax_wb else 78.0
+                sync_b_cap = max(158.0, med_b + 1.5) if relax_wb else max(147.0, min(155.0, med_b - 1.0))
                 sync_seed = (
                     (white_pustule_raw > 0)
                     | (
                         white_zone_init
                         & (l_chan >= 120)
                         & (v_chan >= 118)
-                        & (s_chan <= 72)
+                        & (s_chan <= 66)
                         & (a_chan >= 115)
                         & (b_chan <= 145)
                     )
                     | (
                         white_zone_init
-                        & (l_chan >= max(100.0 if relax_wb else 114.0, med_l + 18.0))
+                        & (l_chan >= max(100.0 if relax_wb else 116.0, med_l + (18.0 if relax_wb else 20.0)))
                         & (v_chan >= (100 if relax_wb else 112))
-                        & (s_chan <= max(34.0, min(sync_s_cap, med_s - 40.0)))
-                        & (a_chan >= max(110.5 if relax_wb else 112.5, med_a + 1.8))
-                        & (b_chan <= max(165.0 if relax_wb else 156.0, med_b + (5.0 if relax_wb else 2.5)))
+                        & (s_chan <= max(32.0, min(sync_s_cap, med_s - (40.0 if relax_wb else 45.0))))
+                        & (a_chan >= max(110.5 if relax_wb else 113.0, med_a + (1.8 if relax_wb else 2.0)))
+                        & (b_chan <= sync_b_cap)
+                        & (~((h_chan <= 30) & (b_chan >= 153.5) & (s_chan >= 64)))
+                        & ((chlorotic_raw == 0) | ((b_chan <= 145.0) & (s_chan <= 55)))
                     )
                 )
                 wb_sync_raw = _expand_brontok_hysteresis(sync_seed, min_seed_cc=4, relax_dark_leaf=relax_wb)
@@ -776,7 +872,7 @@ class FiveStageVisionPipeline:
                             cand_white_px += new_px
                 clean_lesion_px = int(np.count_nonzero(candidate_lesion_mask))
                 raw_severity_pct = (float(clean_lesion_px) / float(total_leaf_px)) * 100.0
-                if cand_white_px >= 18 and pred_class_idx != 2 and float(probs[2]) >= 0.48:
+                if cand_white_px >= max(24, int(cand_yellow_px * 0.18)) and pred_class_idx != 2 and float(probs[2]) >= 0.48:
                     pred_class_idx = 2
 
             # Sync with confident ONNX Chlorosis / borderline spots: recover soft mottled chlorotic flecks
@@ -803,7 +899,7 @@ class FiveStageVisionPipeline:
                             cand_yellow_px += new_px
                 clean_lesion_px = int(np.count_nonzero(candidate_lesion_mask))
                 raw_severity_pct = (float(clean_lesion_px) / float(total_leaf_px)) * 100.0
-                if is_isolated_stage and pred_class_idx == 2 and cand_white_px == 0 and cand_yellow_px > 0:
+                if (is_isolated_stage or is_uniform_closeup) and pred_class_idx == 2 and cand_white_px == 0 and cand_yellow_px > 0:
                     pred_class_idx = 1
 
             if clean_lesion_px > 0:
@@ -811,11 +907,30 @@ class FiveStageVisionPipeline:
                 white_pustule_px = cand_white_px
                 yellow_chlorosis_px = cand_yellow_px
                 brown_necrotic_px = cand_brown_px
-                if is_isolated_stage and pred_class_idx == 2 and white_pustule_px == 0 and float(probs[2]) < 0.70:
-                    if brown_necrotic_px >= 20 and brown_necrotic_px >= yellow_chlorosis_px * 0.12:
+                # Detect genuine dark necrotic lesion cores near the lesion zone (excludes distant healthy midrib shadows)
+                near_lesion_zone = cv2.dilate(
+                    valid_lesion_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+                ) > 0
+                dark_core_px = int(np.count_nonzero(
+                    inside_leaf
+                    & near_lesion_zone
+                    & (med_l >= 100.0)
+                    & (v_chan < 75)
+                    & (v_chan >= 12)
+                    & (l_chan <= med_l - 46.0)
+                    & (a_chan >= max(117.0, med_a + 4.0))
+                    & (b_chan <= med_b - 5.0)
+                ))
+                if pred_class_idx == 2 and white_pustule_px <= max(16, int(yellow_chlorosis_px * 0.08)):
+                    brown_ratio_min = 0.10 if (med_h >= 32.0 and med_a <= 120.0) else 0.14
+                    if brown_necrotic_px >= 20 and brown_necrotic_px >= yellow_chlorosis_px * brown_ratio_min:
                         pred_class_idx = 3
                     elif yellow_chlorosis_px >= 30:
                         pred_class_idx = 1
+                elif pred_class_idx == 3 and yellow_chlorosis_px >= 85 and brown_necrotic_px <= max(16, int(yellow_chlorosis_px * 0.08)) and dark_core_px < 20 and float(probs[3]) < 0.95:
+                    pred_class_idx = 1
+                elif is_isolated_stage and pred_class_idx == 1 and float(probs[1]) < 0.70 and brown_necrotic_px >= max(250, int(total_leaf_px * 0.05)) and brown_necrotic_px >= yellow_chlorosis_px * 0.20:
+                    pred_class_idx = 3
                 severity_pct = round(min(99.5, max(0.3, raw_severity_pct)), 2)
                 class_mask[valid_lesion_mask == 255] = 2
             elif pred_class_idx in (2, 3) and onnx_executed and float(probs[pred_class_idx]) >= 0.97:
@@ -1008,16 +1123,36 @@ class FiveStageVisionPipeline:
 
         top_key, top_short = self._classify_surface_disease(res_top)
         bot_key, bot_short = self._classify_surface_disease(res_bottom)
+
+        # Unify secondary chlorosis symptoms caused by Brontok (Albugo) or Cercospora on the opposite leaf surface:
+        # e.g., yellow spots on the upper surface directly opposite White Blister pustules underneath are a symptom
+        # of the SAME Brontok infection, NOT a second independent disease ("Infeksi Ganda").
+        pair_set = {top_key, bot_key}
+        symptomatic_unification = None
+        if pair_set == {"brontok", "klorosis"}:
+            symptomatic_unification = "brontok"
+            if top_key == "klorosis":
+                top_key = "brontok_symptomatic"
+                top_short = "Bercak Menguning Dampak Brontok (Albugo)"
+            else:
+                bot_key = "brontok_symptomatic"
+                bot_short = "Bercak Menguning Dampak Brontok (Albugo)"
+        elif pair_set == {"bercak_coklat", "klorosis"}:
+            symptomatic_unification = "bercak_coklat"
+            if top_key == "klorosis":
+                top_key = "bercak_coklat_symptomatic"
+                top_short = "Bercak Menguning Halo Cercospora"
+            else:
+                bot_key = "bercak_coklat_symptomatic"
+                bot_short = "Bercak Menguning Halo Cercospora"
+
         res_top["disease_key"] = top_key
         res_top["disease_label"] = top_short
         res_bottom["disease_key"] = bot_key
         res_bottom["disease_label"] = bot_short
 
-        has_mixed_diseases = (
-            top_key != "sehat"
-            and bot_key != "sehat"
-            and top_key != bot_key
-        )
+        # True dual-pathogen infection ONLY when both Cercospora (Bercak Coklat) and Albugo (Brontok) co-occur.
+        has_mixed_diseases = pair_set == {"bercak_coklat", "brontok"}
 
         if sev_final <= 0.0 or (top_key == "sehat" and bot_key == "sehat"):
             pathogen = "Tidak Ada Penyakit (Daun Sehat)"
@@ -1031,19 +1166,31 @@ class FiveStageVisionPipeline:
                 f"sedangkan bagian bawah mengalami {bot_short} ({sev_bottom:.1f}%)."
             )
         else:
-            active_key = bot_key if bot_key != "sehat" else top_key
+            active_key = symptomatic_unification or (bot_key if bot_key != "sehat" else top_key)
             if active_key == "brontok":
                 pathogen = "Penyakit Karat Putih / Brontok (White Blister - Albugo)"
-                asymmetry_note = (
-                    f"Terdeteksi bintil-bintil putih Karat Putih/Brontok ({sev_bottom:.1f}% bawah, {sev_top:.1f}% atas) "
-                    "sesuai kelas penyakit White Blister Disease."
-                )
+                if symptomatic_unification == "brontok":
+                    asymmetry_note = (
+                        f"Terdeteksi bintil putih Karat Putih/Brontok (bawah: {sev_bottom:.1f}%, atas: {sev_top:.1f}%); "
+                        "titik/bercak kuning di sisi berlawanan adalah gejala dampak sekunder infeksi Brontok (Albugo), bukan penyakit terpisah."
+                    )
+                else:
+                    asymmetry_note = (
+                        f"Terdeteksi bintil-bintil putih Karat Putih/Brontok ({sev_bottom:.1f}% bawah, {sev_top:.1f}% atas) "
+                        "sesuai kelas penyakit White Blister Disease."
+                    )
             elif active_key == "bercak_coklat":
                 pathogen = "Penyakit Bercak Coklat / Busuk Daun (Brown Rust / Cercospora)"
-                asymmetry_note = (
-                    f"Terdeteksi jaringan daun berubah coklat/nekrotik (Atas: {sev_top:.1f}%, Bawah: {sev_bottom:.1f}%) "
-                    "— ciri penyakit Bercak Coklat / Cercospora."
-                )
+                if symptomatic_unification == "bercak_coklat":
+                    asymmetry_note = (
+                        f"Terdeteksi Bercak Coklat / Cercospora (Atas: {sev_top:.1f}%, Bawah: {sev_bottom:.1f}%); "
+                        "area menguning di sisi berlawanan adalah halo klorosis dampak Bercak Coklat."
+                    )
+                else:
+                    asymmetry_note = (
+                        f"Terdeteksi jaringan daun berubah coklat/nekrotik (Atas: {sev_top:.1f}%, Bawah: {sev_bottom:.1f}%) "
+                        "— ciri penyakit Bercak Coklat / Cercospora."
+                    )
             else:
                 pathogen = "Gejala Daun Menguning / Klorosis (Yellow Leaf Curl / Chlorosis)"
                 asymmetry_note = (

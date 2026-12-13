@@ -1139,7 +1139,7 @@ function resolveDiseaseCauseInfo(rec) {
   if (pLow.includes('karat putih') || pLow.includes('brontok') || pLow.includes('white blister') || pLow.includes('albugo')) {
     causes.push({ ...FALLBACK_DISEASE_CAUSES.brontok, surface_label: 'Daun' });
   }
-  if (pLow.includes('menguning') || pLow.includes('klorosis') || pLow.includes('yellow leaf') || pLow.includes('chlorosis')) {
+  if (causes.length === 0 && (pLow.includes('menguning') || pLow.includes('klorosis') || pLow.includes('yellow leaf') || pLow.includes('chlorosis'))) {
     causes.push({ ...FALLBACK_DISEASE_CAUSES.klorosis, surface_label: 'Daun' });
   }
   if (causes.length === 1) return { ...causes[0], causes };
@@ -1192,8 +1192,14 @@ function formatSurfaceRowHtml(sevNum, sideName, cleanMsg, det, explicitKey) {
   if (key === 'brontok') {
     return `<strong class="font-mono-num text-red-700">${sevNum.toFixed(1)}% rusak</strong> — Terindikasi Karat Putih / Brontok (bintil putih Albugo) pada ${sideName}.`;
   }
+  if (key === 'brontok_symptomatic') {
+    return `<strong class="font-mono-num text-amber-700">${sevNum.toFixed(1)}% rusak</strong> — Titik/bercak kuning pada ${sideName} (gejala sekunder dampak infeksi Brontok di sisi berlawanan daun).`;
+  }
   if (key === 'bercak_coklat') {
     return `<strong class="font-mono-num text-amber-800">${sevNum.toFixed(1)}% rusak</strong> — Terindikasi Bercak Coklat / Cercospora (nekrosis) pada ${sideName}.`;
+  }
+  if (key === 'bercak_coklat_symptomatic') {
+    return `<strong class="font-mono-num text-amber-700">${sevNum.toFixed(1)}% rusak</strong> — Bercak menguning pada ${sideName} (halo klorosis sekunder akibat Bercak Coklat / Cercospora).`;
   }
   if (key === 'klorosis') {
     return `<strong class="font-mono-num text-amber-700">${sevNum.toFixed(1)}% rusak</strong> — Terindikasi Klorosis / Daun Menguning pada ${sideName}.`;

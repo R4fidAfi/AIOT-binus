@@ -186,35 +186,56 @@ def _build_single_cause_entry(
     }
 
 
+def _normalize_surface_key(raw_key: Optional[str]) -> Optional[str]:
+    if not raw_key:
+        return None
+    if raw_key in ("brontok", "klorosis", "bercak_coklat"):
+        return raw_key
+    if raw_key == "brontok_symptomatic":
+        return "brontok"
+    if raw_key == "bercak_coklat_symptomatic":
+        return "bercak_coklat"
+    return None
+
+
 def _extract_disease_keys(
     pathogen_detected: str,
     top_disease_key: Optional[str] = None,
     bottom_disease_key: Optional[str] = None,
 ) -> List[tuple]:
-    """Return ordered list of (key, surface_label) for the 3 detected disease classes."""
+    """
+    Return ordered list of (key, surface_label) for the 3 detected disease classes.
+    Unifies secondary yellowing/chlorosis caused by Brontok (Albugo) or Cercospora on the opposite face
+    into a single primary pathogen explanation.
+    """
+    t_key = _normalize_surface_key(top_disease_key)
+    b_key = _normalize_surface_key(bottom_disease_key)
     valid_keys = ("brontok", "klorosis", "bercak_coklat")
     items: List[tuple] = []
-    if top_disease_key in valid_keys or bottom_disease_key in valid_keys:
-        if top_disease_key in valid_keys and bottom_disease_key in valid_keys:
-            if top_disease_key == bottom_disease_key:
-                items.append((top_disease_key, "Permukaan Atas & Bawah"))
+
+    if t_key in valid_keys or b_key in valid_keys:
+        pair_set = {k for k in (t_key, b_key) if k in valid_keys}
+        if pair_set == {"brontok", "klorosis"}:
+            return [("brontok", "Permukaan Atas & Bawah (Primer: Brontok / Albugo)")]
+        if pair_set == {"bercak_coklat", "klorosis"}:
+            return [("bercak_coklat", "Permukaan Atas & Bawah (Primer: Bercak Coklat / Cercospora)")]
+        if t_key in valid_keys and b_key in valid_keys:
+            if t_key == b_key:
+                items.append((t_key, "Permukaan Atas & Bawah"))
             else:
-                items.append((top_disease_key, "Permukaan Atas (Adaxial)"))
-                items.append((bottom_disease_key, "Permukaan Bawah (Abaxial)"))
+                items.append((t_key, "Permukaan Atas (Adaxial)"))
+                items.append((b_key, "Permukaan Bawah (Abaxial)"))
             return items
-        if top_disease_key in valid_keys:
-            items.append((top_disease_key, "Permukaan Atas (Adaxial)"))
-            return items
-        if bottom_disease_key in valid_keys:
-            items.append((bottom_disease_key, "Permukaan Bawah (Abaxial)"))
-            return items
+        if t_key in valid_keys:
+            return [(t_key, "Permukaan Atas (Adaxial)")]
+        return [(b_key, "Permukaan Bawah (Abaxial)")]
 
     p_low = (pathogen_detected or "").lower()
     if any(k in p_low for k in ("bercak coklat", "busuk daun", "brown rust", "cercospora", "nekrosis")):
         items.append(("bercak_coklat", "Daun"))
     if any(k in p_low for k in ("karat putih", "brontok", "white blister", "albugo")):
         items.append(("brontok", "Daun"))
-    if any(k in p_low for k in ("menguning", "klorosis", "yellow leaf", "chlorosis")):
+    if not items and any(k in p_low for k in ("menguning", "klorosis", "yellow leaf", "chlorosis")):
         items.append(("klorosis", "Daun"))
     return items
 

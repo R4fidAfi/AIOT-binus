@@ -48,6 +48,8 @@ USER_CAPTURED_SPLIT = {
             ("daunsakit", "IMG_20261208_151525.jpg"),
             ("daunsakit", "IMG_20261208_151701.jpg"),
             ("daunsakit", "IMG_20261208_151738.jpg"),
+            ("rainny dataset/rainny phone/daun kuning/daun atas", "20261213_190320.jpg"),
+            ("rainny dataset/rainny phone/daun kuning/daun bawah", "20261213_190341.jpg"),
         ],
         "2_White_Blister_Brontok": [
             ("daunsakit", "IMG_20261208_150253.jpg"),
@@ -59,6 +61,8 @@ USER_CAPTURED_SPLIT = {
             ("daunsakit", "IMG_20261208_150427.jpg"),
             ("daunsakit", "IMG_20261208_161400.jpg"),
             ("daunsakit", "IMG_20261208_161441.jpg"),
+            ("rainny dataset/rainny phone/daun coklat/daun atas", "20261213_190123.jpg"),
+            ("rainny dataset/rainny phone/daun coklat/daun bawah", "20261213_190254.jpg"),
         ],
     },
     "field_test_white": {
@@ -347,7 +351,8 @@ def build_clean_split(
         for src_sub, fn in file_entries:
             src_user = os.path.join(dataset_root, src_sub, fn)
             if os.path.exists(src_user):
-                shutil.copy2(src_user, os.path.join(dst_dir, "train", cl, fn))
+                out_fn = f"rainny_{fn}" if src_sub.startswith("rainny") else fn
+                shutil.copy2(src_user, os.path.join(dst_dir, "train", cl, out_fn))
                 user_train_counts[cl] += 1
 
     # Sync unseen user-captured field test leaves strictly into field_test_white (zero leakage)

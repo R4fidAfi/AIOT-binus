@@ -1,8 +1,8 @@
 {
   "model_file": "mobilenetv2_gating.onnx",
-  "trained_at": "2026-12-08 19:49:32",
+  "trained_at": "2026-12-13 20:41:39",
   "dataset_dir": "dataset\\cleaned_kangkung_dataset",
-  "train_images": 1151,
+  "train_images": 1155,
   "valid_images": 94,
   "classes": [
     "0_Healthy_Leaf",
@@ -15,6 +15,6 @@
   "valid_accuracy": 1.0,
   "valid_macro_f1": 1.0,
   "onnx_cv2_parity_max_diff": 1e-07,
-  "elapsed_sec": 245.19,
+  "elapsed_sec": 304.22,
   "test_set_held_out": true
 }

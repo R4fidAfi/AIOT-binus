@@ -199,7 +199,8 @@ def _extract_both_modes_cached(
         if img is None:
             continue
         bgr_norm, roi_bgr = _preprocess_variants(img)
-        is_real_field = augment_flip and os.path.basename(fp).startswith("IMG_")
+        bn_fp = os.path.basename(fp)
+        is_real_field = augment_flip and (bn_fp.startswith("IMG_") or bn_fp.startswith("rainny_") or bn_fp.startswith("2026"))
         variants = []
         if is_real_field:
             sq_clahe, sq_roi = _tight_leaf_square(bgr_norm, roi_bgr)
