@@ -1184,27 +1184,63 @@ function resolveSurfaceDiseaseKey(det, explicitKey) {
   return '';
 }
 
+function formatSurfaceColorBreakdown(det) {
+  const safeDet = det || {};
+  const totalLeaf = Math.max(0, Number(safeDet.total_leaf_px || 0));
+  const lesionPx = Math.max(0, Number(safeDet.lesion_px || 0));
+  const brownPx = Math.max(0, Number(safeDet.brown_necrotic_px || 0));
+  const yellowPx = Math.max(0, Number(safeDet.yellow_chlorosis_px || 0));
+  const whitePx = Math.max(0, Number(safeDet.white_pustule_px || 0));
+  const healthyPx =
+    safeDet.healthy_px != null
+      ? Math.max(0, Number(safeDet.healthy_px))
+      : Math.max(0, totalLeaf - lesionPx);
+  return `Coklat <strong class="font-mono-num">${brownPx} px</strong> • Kuning <strong class="font-mono-num">${yellowPx} px</strong> • Putih <strong class="font-mono-num">${whitePx} px</strong> • Hijau Sehat <strong class="font-mono-num">${healthyPx} px</strong>`;
+}
+
+function formatCoexistingColorsTag(det, primaryKey) {
+  const safeDet = det || {};
+  const totalLeaf = Math.max(0, Number(safeDet.total_leaf_px || 0));
+  const lesionPx = Math.max(0, Number(safeDet.lesion_px || 0));
+  const healthyPx =
+    safeDet.healthy_px != null
+      ? Math.max(0, Number(safeDet.healthy_px))
+      : Math.max(0, totalLeaf - lesionPx);
+  const items = [
+    ['bercak_coklat', Number(safeDet.brown_necrotic_px || 0), 'Coklat'],
+    ['klorosis', Number(safeDet.yellow_chlorosis_px || 0), 'Kuning'],
+    ['brontok', Number(safeDet.white_pustule_px || 0), 'Putih'],
+    ['sehat', healthyPx, 'Hijau Sehat'],
+  ];
+  const extras = items
+    .filter(([k, px]) => px > 0 && k !== primaryKey)
+    .map(([, , label]) => label);
+  if (extras.length === 0) return '';
+  return ` <span class="text-[11px] text-slate-600">(Warna lain terdeteksi: ${extras.join(', ')})</span>`;
+}
+
 function formatSurfaceRowHtml(sevNum, sideName, cleanMsg, det, explicitKey) {
   if (sevNum <= 0.0) {
     return `<strong class="font-mono-num text-emerald-800">0% rusak</strong> — ${escapeSafeText(cleanMsg)}`;
   }
   const key = resolveSurfaceDiseaseKey(det, explicitKey);
+  const coColors = formatCoexistingColorsTag(det, key);
   if (key === 'brontok') {
-    return `<strong class="font-mono-num text-red-700">${sevNum.toFixed(1)}% rusak</strong> — Terindikasi Karat Putih / Brontok (bintil putih Albugo) pada ${sideName}.`;
+    return `<strong class="font-mono-num text-red-700">${sevNum.toFixed(1)}% rusak</strong> — Terindikasi Karat Putih / Brontok (bintil putih Albugo) pada ${sideName}.${coColors}`;
   }
   if (key === 'brontok_symptomatic') {
-    return `<strong class="font-mono-num text-amber-700">${sevNum.toFixed(1)}% rusak</strong> — Titik/bercak kuning pada ${sideName} (gejala sekunder dampak infeksi Brontok di sisi berlawanan daun).`;
+    return `<strong class="font-mono-num text-amber-700">${sevNum.toFixed(1)}% rusak</strong> — Titik/bercak kuning pada ${sideName} (gejala sekunder dampak infeksi Brontok di sisi berlawanan daun).${coColors}`;
   }
   if (key === 'bercak_coklat') {
-    return `<strong class="font-mono-num text-amber-800">${sevNum.toFixed(1)}% rusak</strong> — Terindikasi Bercak Coklat / Cercospora (nekrosis) pada ${sideName}.`;
+    return `<strong class="font-mono-num text-amber-800">${sevNum.toFixed(1)}% rusak</strong> — Terindikasi Bercak Coklat / Cercospora (nekrosis) pada ${sideName}.${coColors}`;
   }
   if (key === 'bercak_coklat_symptomatic') {
-    return `<strong class="font-mono-num text-amber-700">${sevNum.toFixed(1)}% rusak</strong> — Bercak menguning pada ${sideName} (halo klorosis sekunder akibat Bercak Coklat / Cercospora).`;
+    return `<strong class="font-mono-num text-amber-700">${sevNum.toFixed(1)}% rusak</strong> — Bercak menguning pada ${sideName} (halo klorosis sekunder akibat Bercak Coklat / Cercospora).${coColors}`;
   }
   if (key === 'klorosis') {
-    return `<strong class="font-mono-num text-amber-700">${sevNum.toFixed(1)}% rusak</strong> — Terindikasi Klorosis / Daun Menguning pada ${sideName}.`;
+    return `<strong class="font-mono-num text-amber-700">${sevNum.toFixed(1)}% rusak</strong> — Terindikasi Klorosis / Daun Menguning pada ${sideName}.${coColors}`;
   }
-  return `<strong class="font-mono-num text-amber-800">${sevNum.toFixed(1)}% rusak</strong> — Ditemukan bercak kerusakan pada ${sideName}.`;
+  return `<strong class="font-mono-num text-amber-800">${sevNum.toFixed(1)}% rusak</strong> — Ditemukan bercak kerusakan pada ${sideName}.${coColors}`;
 }
 
 function renderDecisionResult(res) {
@@ -1323,9 +1359,10 @@ function renderDecisionResult(res) {
             </td>
           </tr>
           <tr>
-            <td class="py-2 px-2.5 font-semibold text-slate-600 bg-slate-50">Area Penyakit Terdeteksi</td>
-            <td class="py-2 px-2.5 text-slate-800">
-              Atas: <strong class="font-mono-num">${topDet.lesion_px || 0} piksel</strong> bercak • Bawah: <strong class="font-mono-num">${botDet.lesion_px || 0} piksel</strong> (Bintil putih: <strong class="font-mono-num">${botDet.white_pustule_px || 0} piksel</strong>)
+            <td class="py-2 px-2.5 font-semibold text-slate-600 bg-slate-50">Area &amp; Warna Terdeteksi</td>
+            <td class="py-2 px-2.5 text-slate-800 space-y-1">
+              <div>Atas (<strong class="font-mono-num">${topDet.lesion_px || 0} px</strong> bercak): ${formatSurfaceColorBreakdown(topDet)}</div>
+              <div>Bawah (<strong class="font-mono-num">${botDet.lesion_px || 0} px</strong> bercak): ${formatSurfaceColorBreakdown(botDet)}</div>
             </td>
           </tr>
           <tr>

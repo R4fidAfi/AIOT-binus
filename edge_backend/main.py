@@ -156,8 +156,10 @@ DEFAULT_SYSTEM_PIN = "123456"
 
 
 def _build_surface_details(surface_res: Dict[str, Any]) -> Dict[str, Any]:
+    healthy_fallback = max(0, int(surface_res["total_leaf_px"]) - int(surface_res["lesion_px"]))
     return {
         "total_leaf_px": surface_res["total_leaf_px"],
+        "healthy_px": surface_res.get("healthy_px", healthy_fallback),
         "lesion_px": surface_res["lesion_px"],
         "white_pustule_px": surface_res["white_pustule_px"],
         "yellow_chlorosis_px": surface_res.get("yellow_chlorosis_px", 0),

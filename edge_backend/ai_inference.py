@@ -404,6 +404,7 @@ class FiveStageVisionPipeline:
                 "unet_executed": False,
                 "tta_applied": False,
                 "class_mask": empty_class_mask,
+                "color_label_mask": empty_class_mask.copy(),
                 "valid_lesion_mask": empty_lesion_mask,
                 "total_leaf_px": max(1, raw_leaf_px),
                 "healthy_px": raw_leaf_px,
@@ -562,8 +563,9 @@ class FiveStageVisionPipeline:
                 & (v_chan < 74)
                 & (v_chan >= 10)
                 & (l_chan <= med_l - 48.0)
-                & (a_chan >= max(116.0, med_a + 3.0))
+                & (a_chan >= max(121.0, med_a + 5.0))
                 & (b_chan <= med_b - 5.0)
+                & ((h_chan <= 33) | (h_chan >= 155) | (a_chan >= 125))
             )
             necrotic_raw = (br_abs | br_dark).astype(np.uint8) * 255
         else:
@@ -644,6 +646,8 @@ class FiveStageVisionPipeline:
 
         # --- LAPIS 4 PRE-CHECK: Filter speckles & foliage shadows BEFORE gating synchronization ---
         candidate_lesion_mask = np.zeros_like(roi_mask, dtype=np.uint8)
+        cand_brown_mask = np.zeros_like(roi_mask, dtype=bool)
+        cand_white_mask = np.zeros_like(roi_mask, dtype=bool)
         cand_white_px = 0
         cand_yellow_px = 0
         cand_brown_px = 0
@@ -665,16 +669,14 @@ class FiveStageVisionPipeline:
             mean_a = float(np.mean(a_chan[comp_mask]))
             mean_b = float(np.mean(b_chan[comp_mask]))
 
-            w_px = int(np.count_nonzero(white_pustule_raw[comp_mask]))
             n_px = int(np.count_nonzero(necrotic_raw[comp_mask]))
-            c_px = int(np.count_nonzero(chlorotic_raw[comp_mask]))
             is_fungal_dark = (
                 is_isolated_stage
                 and (n_px > 0)
                 and (med_l >= 100.0)
                 and (mean_l <= med_l - 48.0)
                 and (mean_b <= med_b - 5.0)
-                and (mean_a >= 116.0)
+                and (mean_a >= 121.0)
             )
 
             # Shadow vs. Lesion Disambiguation: foliage shadows are dark (L*<75) yet still green (a*<122)
@@ -685,10 +687,12 @@ class FiveStageVisionPipeline:
             candidate_lesion_mask[comp_mask] = 255
             n_comp = (necrotic_raw > 0) & comp_mask
             w_comp = (white_pustule_raw > 0) & comp_mask & (~n_comp)
-            c_comp = comp_mask & (~n_comp) & (~w_comp)
-            cand_brown_px += int(np.count_nonzero(n_comp))
-            cand_white_px += int(np.count_nonzero(w_comp))
-            cand_yellow_px += int(np.count_nonzero(c_comp))
+            cand_brown_mask |= n_comp
+            cand_white_mask |= w_comp
+
+        cand_brown_px = int(np.count_nonzero(cand_brown_mask))
+        cand_white_px = int(np.count_nonzero(cand_white_mask))
+        cand_yellow_px = int(np.count_nonzero((candidate_lesion_mask > 0) & (~cand_brown_mask) & (~cand_white_mask)))
 
         clean_lesion_px = int(np.count_nonzero(candidate_lesion_mask))
         clean_ratio = float(clean_lesion_px) / float(total_leaf_px)
@@ -814,6 +818,7 @@ class FiveStageVisionPipeline:
         # --- LAPIS 3B & 4 SYNCHRONIZED OUTPUT RECONCILIATION ---
         class_mask = np.zeros_like(roi_mask, dtype=np.uint8)
         class_mask[roi_mask > 0] = 1  # Default leaf pixels to Class 1 (Healthy Leaf)
+        color_label_mask = class_mask.copy()
 
         valid_lesion_mask = np.zeros_like(roi_mask, dtype=np.uint8)
         white_pustule_px = 0
@@ -866,10 +871,12 @@ class FiveStageVisionPipeline:
                     w_area = int(wstats[lbl_w, cv2.CC_STAT_AREA])
                     if w_area >= 4:
                         comp_w = wlabels == lbl_w
-                        new_px = int(np.count_nonzero(comp_w & (candidate_lesion_mask == 0)))
+                        new_px = int(np.count_nonzero(comp_w & (~cand_white_mask) & (~cand_brown_mask)))
                         if new_px > 0:
                             candidate_lesion_mask[comp_w] = 255
-                            cand_white_px += new_px
+                            cand_white_mask |= comp_w & (~cand_brown_mask)
+                cand_white_px = int(np.count_nonzero(cand_white_mask))
+                cand_yellow_px = int(np.count_nonzero((candidate_lesion_mask > 0) & (~cand_brown_mask) & (~cand_white_mask)))
                 clean_lesion_px = int(np.count_nonzero(candidate_lesion_mask))
                 raw_severity_pct = (float(clean_lesion_px) / float(total_leaf_px)) * 100.0
                 if cand_white_px >= max(24, int(cand_yellow_px * 0.18)) and pred_class_idx != 2 and float(probs[2]) >= 0.48:
@@ -896,7 +903,7 @@ class FiveStageVisionPipeline:
                         new_px = int(np.count_nonzero(comp_y & (candidate_lesion_mask == 0)))
                         if new_px > 0:
                             candidate_lesion_mask[comp_y] = 255
-                            cand_yellow_px += new_px
+                cand_yellow_px = int(np.count_nonzero((candidate_lesion_mask > 0) & (~cand_brown_mask) & (~cand_white_mask)))
                 clean_lesion_px = int(np.count_nonzero(candidate_lesion_mask))
                 raw_severity_pct = (float(clean_lesion_px) / float(total_leaf_px)) * 100.0
                 if (is_isolated_stage or is_uniform_closeup) and pred_class_idx == 2 and cand_white_px == 0 and cand_yellow_px > 0:
@@ -918,21 +925,65 @@ class FiveStageVisionPipeline:
                     & (v_chan < 75)
                     & (v_chan >= 12)
                     & (l_chan <= med_l - 46.0)
-                    & (a_chan >= max(117.0, med_a + 4.0))
+                    & (a_chan >= max(121.0, med_a + 5.0))
                     & (b_chan <= med_b - 5.0)
+                    & ((h_chan <= 33) | (h_chan >= 155) | (a_chan >= 125))
                 ))
+                # Detect compact true-brown spots even when appearing over dominating yellow chlorosis
+                strict_brown_seed = (
+                    inside_leaf
+                    & (valid_lesion_mask > 0)
+                    & (
+                        (
+                            (a_chan >= 132)
+                            & (s_chan >= 95)
+                            & (l_chan <= 155)
+                            & ((h_chan <= 15) | ((h_chan <= 18) & (red_ratio >= 0.32)))
+                        )
+                        | ((v_chan < 72) & (a_chan >= 126) & (h_chan <= 19) & (red_ratio >= 0.25))
+                    )
+                )
+                sb_u8 = strict_brown_seed.astype(np.uint8) * 255
+                sb_n, _, sb_stats, _ = cv2.connectedComponentsWithStats(sb_u8, connectivity=8)
+                sb_areas = [
+                    int(sb_stats[i, cv2.CC_STAT_AREA])
+                    for i in range(1, sb_n)
+                    if int(sb_stats[i, cv2.CC_STAT_AREA]) >= 8
+                ]
+                sb_total = sum(sb_areas)
+                sb_max_cc = max(sb_areas) if sb_areas else 0
+                is_dim_golden_blade = (med_h < 30.0) and (med_l < 100.0)
+                sb_total_thr = 140 if is_dim_golden_blade else 55
+                sb_cc_thr = 45 if is_dim_golden_blade else 24
+                has_distinct_brown_spots = (sb_total >= sb_total_thr) and (sb_max_cc >= sb_cc_thr)
+
                 if pred_class_idx == 2 and white_pustule_px <= max(16, int(yellow_chlorosis_px * 0.08)):
                     brown_ratio_min = 0.10 if (med_h >= 32.0 and med_a <= 120.0) else 0.14
                     if brown_necrotic_px >= 20 and brown_necrotic_px >= yellow_chlorosis_px * brown_ratio_min:
                         pred_class_idx = 3
                     elif yellow_chlorosis_px >= 30:
                         pred_class_idx = 1
-                elif pred_class_idx == 3 and yellow_chlorosis_px >= 85 and brown_necrotic_px <= max(16, int(yellow_chlorosis_px * 0.08)) and dark_core_px < 20 and float(probs[3]) < 0.95:
+                elif (
+                    pred_class_idx == 3
+                    and (not has_distinct_brown_spots)
+                    and yellow_chlorosis_px >= 85
+                    and brown_necrotic_px <= max(16, int(yellow_chlorosis_px * 0.08))
+                    and dark_core_px < 20
+                    and float(probs[3]) < 0.95
+                ):
                     pred_class_idx = 1
                 elif is_isolated_stage and pred_class_idx == 1 and float(probs[1]) < 0.70 and brown_necrotic_px >= max(250, int(total_leaf_px * 0.05)) and brown_necrotic_px >= yellow_chlorosis_px * 0.20:
                     pred_class_idx = 3
+
+                if has_distinct_brown_spots and white_pustule_px <= max(35, int(brown_necrotic_px * 0.85)):
+                    pred_class_idx = 3
+
                 severity_pct = round(min(99.5, max(0.3, raw_severity_pct)), 2)
-                class_mask[valid_lesion_mask == 255] = 2
+                lesion_bool = valid_lesion_mask == 255
+                class_mask[lesion_bool] = 2
+                color_label_mask[lesion_bool & (~cand_brown_mask) & (~cand_white_mask)] = 2
+                color_label_mask[lesion_bool & cand_white_mask] = 3
+                color_label_mask[lesion_bool & cand_brown_mask] = 4
             elif pred_class_idx in (2, 3) and onnx_executed and float(probs[pred_class_idx]) >= 0.97:
                 # Very confident morphological texture detection even under dim flash lighting
                 severity_pct = 0.5
@@ -960,6 +1011,7 @@ class FiveStageVisionPipeline:
             "unet_executed": unet_executed,
             "tta_applied": tta_applied,
             "class_mask": class_mask,
+            "color_label_mask": color_label_mask,
             "valid_lesion_mask": valid_lesion_mask,
             "total_leaf_px": total_leaf_px,
             "healthy_px": healthy_px,
@@ -980,14 +1032,20 @@ class FiveStageVisionPipeline:
         class_mask_256: np.ndarray,
         side: str,
         severity_pct: float,
+        color_mask_256: Optional[np.ndarray] = None,
     ) -> Tuple[str, str]:
         """
         Render and save:
-        1. Segmentation Overlay Image (Original + High-Contrast Semantic Mask + Contour HUD)
+        1. Segmentation Overlay Image (Original + Per-Color Semantic Mask + Contour HUD)
         2. Stage 1 & 2 Pre-Processed ROI Image (CIELAB CLAHE + Background Suppressed)
         """
         h, w = orig_bgr.shape[:2]
         mask_full = cv2.resize(class_mask_256, (w, h), interpolation=cv2.INTER_NEAREST)
+        color_full = (
+            cv2.resize(color_mask_256, (w, h), interpolation=cv2.INTER_NEAREST)
+            if color_mask_256 is not None
+            else mask_full
+        )
         roi_full = cv2.resize(roi_bgr_256, (w, h), interpolation=cv2.INTER_LINEAR)
 
         overlay = orig_bgr.copy()
@@ -1001,19 +1059,39 @@ class FiveStageVisionPipeline:
             overlay[healthy_zone], 0.82, emerald[healthy_zone], 0.18, 0
         )
 
-        lesion_zone = (mask_full == 2).astype(np.uint8) * 255
-        if np.count_nonzero(lesion_zone) > 0:
-            lesion_color = (45, 45, 255) if side == "top" else (0, 215, 255)
-            color_fill = np.zeros_like(orig_bgr)
-            color_fill[:] = lesion_color
-            idx = mask_full == 2
-            overlay[idx] = cv2.addWeighted(overlay[idx], 0.35, color_fill[idx], 0.65, 0)
-
-            contours, _ = cv2.findContours(
-                lesion_zone, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+        if color_mask_256 is not None:
+            color_palette = (
+                (2, (0, 215, 255), (0, 165, 225)),     # Yellow chlorosis -> amber-yellow
+                (3, (255, 240, 200), (245, 205, 95)),  # White blister -> ice-cyan
+                (4, (35, 75, 245), (20, 40, 215)),     # Brown necrosis -> deep rust-red
             )
-            cv2.drawContours(overlay, contours, -1, (255, 255, 255), 2, cv2.LINE_AA)
-            cv2.drawContours(overlay, contours, -1, (20, 20, 240), 1, cv2.LINE_AA)
+            for label_code, fill_bgr, border_bgr in color_palette:
+                idx = color_full == label_code
+                if not np.any(idx):
+                    continue
+                color_fill = np.zeros_like(orig_bgr)
+                color_fill[:] = fill_bgr
+                overlay[idx] = cv2.addWeighted(overlay[idx], 0.36, color_fill[idx], 0.64, 0)
+                zone_u8 = idx.astype(np.uint8) * 255
+                contours, _ = cv2.findContours(
+                    zone_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+                )
+                cv2.drawContours(overlay, contours, -1, (255, 255, 255), 2, cv2.LINE_AA)
+                cv2.drawContours(overlay, contours, -1, border_bgr, 1, cv2.LINE_AA)
+        else:
+            lesion_zone = (mask_full == 2).astype(np.uint8) * 255
+            if np.count_nonzero(lesion_zone) > 0:
+                lesion_color = (45, 45, 255) if side == "top" else (0, 215, 255)
+                color_fill = np.zeros_like(orig_bgr)
+                color_fill[:] = lesion_color
+                idx = mask_full == 2
+                overlay[idx] = cv2.addWeighted(overlay[idx], 0.35, color_fill[idx], 0.65, 0)
+
+                contours, _ = cv2.findContours(
+                    lesion_zone, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+                )
+                cv2.drawContours(overlay, contours, -1, (255, 255, 255), 2, cv2.LINE_AA)
+                cv2.drawContours(overlay, contours, -1, (20, 20, 240), 1, cv2.LINE_AA)
 
         leaf_bin = (mask_full > 0).astype(np.uint8) * 255
         leaf_cnts, _ = cv2.findContours(leaf_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -1077,7 +1155,12 @@ class FiveStageVisionPipeline:
 
         if save_visuals:
             mask_url, stage_url = self.render_visual_outputs(
-                orig_bgr, roi_bgr, seg["class_mask"], side, seg["severity_pct"]
+                orig_bgr,
+                roi_bgr,
+                seg["class_mask"],
+                side,
+                seg["severity_pct"],
+                color_mask_256=seg.get("color_label_mask"),
             )
         else:
             mask_url, stage_url = "", ""
