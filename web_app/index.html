@@ -438,7 +438,7 @@
                 Kamera Dalam Posisi Standby (Hemat RAM)
               </p>
               <p id="singlePlaceholderSub" class="text-[11px] text-slate-400 mt-0.5 max-w-xs">
-                Letakkan daun pada tatakan, lalu tekan tombol &ldquo;Nyalakan Kamera&rdquo; di bawah untuk melihat bidikan real-time
+                Sentuh bagian depan lampu LED mini (USB Type-C), letakkan daun pada alas, lalu tekan &ldquo;Nyalakan Kamera&rdquo; di bawah
               </p>
             </div>
 
@@ -623,7 +623,7 @@
           </div>
           <div id="stepStage3" class="pipeline-step flex items-center gap-2">
             <span class="step-dot"></span>
-            <span>Lapis 3: Memindai bercak &amp; bintil putih (MobileNetV2 + U-Net)</span>
+            <span>Lapis 3: Klasifikasi penyakit (MobileNetV2 ONNX) &amp; segmentasi bercak</span>
           </div>
           <div id="stepStage4" class="pipeline-step flex items-center gap-2">
             <span class="step-dot"></span>
@@ -693,6 +693,13 @@
                     </td>
                     <td id="tableRowPathogen" class="py-2.5 px-3 font-semibold text-slate-900">
                       Tidak Ada Penyakit
+                    </td>
+                  </tr>
+                  <tr id="rowDiseaseCauseContainer" class="hidden bg-amber-50/50">
+                    <td class="py-2.5 px-3 font-semibold text-amber-900 bg-amber-50/90 align-top">
+                      Penyebab &amp; Pemicu Penyakit
+                    </td>
+                    <td id="tableRowDiseaseCause" class="py-2.5 px-3 text-slate-800 leading-relaxed space-y-1">
                     </td>
                   </tr>
                   <tr class="bg-white">
@@ -983,7 +990,7 @@
     <div class="surface-card max-w-md w-full p-4 space-y-3.5 shadow-xl">
       <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
         <div>
-          <h3 class="text-sm font-bold text-slate-900">Status Perangkat &amp; Kendali Lampu Kamera</h3>
+          <h3 class="text-sm font-bold text-slate-900">Status Perangkat &amp; Pencahayaan Casing</h3>
           <p class="text-[11px] text-slate-500">Arduino UNO Q &amp; Sensor Lahan ESP32</p>
         </div>
         <button onclick="toggleHardwareModal(false)" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700">
@@ -1010,24 +1017,16 @@
         </div>
       </div>
 
-      <div class="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-2">
-        <div class="flex items-center justify-between text-xs">
-          <span class="font-semibold text-slate-800">Kendali Lampu LED Kamera (Pin D3)</span>
-          <span id="ledPwmLabel" class="font-mono-num text-slate-600">Kecerahan: 220</span>
+      <div class="bg-amber-50/70 p-3 rounded-lg border border-amber-200/80 space-y-1.5">
+        <div class="flex items-center justify-between text-xs gap-2">
+          <span class="font-semibold text-slate-900">Pencahayaan Casing (Lampu LED Mini)</span>
+          <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 shrink-0">
+            Sentuh • USB Type-C
+          </span>
         </div>
-        <input id="sliderLedPwm" type="range" min="50" max="255" value="220"
-          oninput="document.getElementById('ledPwmLabel').textContent = 'Kecerahan: ' + this.value"
-          class="w-full accent-emerald-700" />
-        <div class="grid grid-cols-2 gap-2">
-          <button onclick="testLedRing(true)"
-            class="py-2 rounded-md bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs transition">
-            Nyalakan Lampu
-          </button>
-          <button onclick="testLedRing(false)"
-            class="py-2 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-medium text-xs transition">
-            Matikan Lampu
-          </button>
-        </div>
+        <p class="text-[11px] text-slate-600 leading-relaxed">
+          Berdiri independen dan <strong>tidak terhubung ke Arduino UNO Q</strong>. Nyalakan cepat dengan menyentuh bagian depan casing lampu untuk pencahayaan lebih terang sekaligus menjaga suplai daya UNO Q tetap stabil.
+        </p>
       </div>
     </div>
   </div>
@@ -1063,6 +1062,8 @@
         </div>
         <div id="valModalRecommendation" class="text-xs text-slate-700 leading-relaxed bg-white p-2 rounded border border-slate-200/60">
           --
+        </div>
+        <div id="valModalDiseaseCauseBox" class="hidden text-xs text-slate-800 leading-relaxed bg-amber-50/70 p-2.5 rounded border border-amber-200 space-y-1">
         </div>
       </div>
 

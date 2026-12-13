@@ -1,7 +1,7 @@
 {
   "tag": "cleaned_test_94",
   "test_dir": "C:\\Users\\MyBook Hype AMD\\Documents\\AIOTbinus\\dataset\\cleaned_kangkung_dataset\\test",
-  "evaluated_at": "2026-12-08 19:55:01",
+  "evaluated_at": "2026-12-13 14:56:33",
   "num_samples": 94,
   "multi_class_metrics": {
     "accuracy": 1.0,
@@ -81,10 +81,10 @@
     "disease_f1": 1.0
   },
   "operational_diagnostics": {
-    "mean_latency_ms": 90.0,
-    "p95_latency_ms": 124.72,
+    "mean_latency_ms": 124.74,
+    "p95_latency_ms": 199.18,
     "mean_severity_on_healthy_pct": 0.0,
-    "mean_severity_on_diseased_pct": 27.35
+    "mean_severity_on_diseased_pct": 29.58
   },
   "error_cases": []
 }

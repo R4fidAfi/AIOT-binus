@@ -27,18 +27,15 @@ Arduino UNO Q memiliki arsitektur *dual-processor* dengan pembagian beban kerja 
 1. **MPU: Qualcomm Dragonwing QRB2210 (Quad-Core Cortex-A53 @ 2.0 GHz - Debian Linux)**
    - Menjalankan **FastAPI Backend Server & Uvicorn** sebagai *single unified server* (melayani REST API, WebSocket/SSE, sekaligus menyajikan **Mobile-First Web Application HTML5/TailwindCSS/JS** tanpa beban tambahan server Streamlit, menghemat ~500 MB RAM).
    - Mengakuisisi **2 citra resolusi tinggi (1080p)** per siklus inspeksi (**Citra 1: Atas Daun / Adaksial** dan **Citra 2: Bawah Daun / Abaksial**) dari **USB Webcam** via OpenCV (`opencv-python-headless`).
-   - Menerapkan protokol **LED Warm-up (300–500 ms) + 5-Frame V4L2 Buffer Flush (`cap.grab()`)** sebelum mengambil gambar untuk mencegah *frame lag* atau gambar gelap/silau, serta kompresi `.jpg` (kualitas 85%) dengan *auto-rotation* untuk menjaga ruang eMMC 16 GB.
+   - Menerapkan protokol **Lampu LED Mini Sentuh USB Type-C (dinyalakan manual dengan menyentuh casing depan lampu sebelum potret) + 5-Frame V4L2 Buffer Flush (`cap.grab()`)** sebelum mengambil gambar untuk mencegah *frame lag* atau gambar gelap/silau, serta kompresi `.jpg` (kualitas 85%) dengan *auto-rotation* untuk menjaga ruang eMMC 16 GB.
    - Menjalankan inferensi **5-Stage High-Precision Computer Vision Pipeline** menggunakan **ONNX Runtime** pada resolusi kerja ringan $256 \times 256$ dengan pembatasan thread (`intra_op_num_threads = 2`), menghasilkan waktu inferensi total $< 0,45\text{ detik/citra}$ ($< 0,9\text{ detik}$ untuk 2 sisi daun) dan pemakaian RAM sistem total $< 900\text{ MB}$.
    - Menjalankan **Multimodal Decision Support Engine** (fusi hasil AI 2 sisi daun + gradien mikroklimat + topsoil moisture + umur HST).
    - Menyimpan data telemetri, riwayat inspeksi 2 sisi daun, dan *path* citra ke **SQLite Database**.
 
-2. **MCU: STM32U585 (Menjalankan Arduino Core / Zephyr RTOS)**
-   - Berkomunikasi dengan MPU Linux melalui internal IPC/RPC atau Serial Bridge (`115200 bps`).
-   - Mengontrol **LED Diffuser Ring 5V** (via PWM/MOSFET di Pin Digital `D3`) agar menyala dengan intensitas terkalibrasi hanya saat kamera mengambil gambar (menjamin konsistensi iluminasi dan menghilangkan bayangan/glare).
-   - Membaca **Tombol Fisik Trigger Capture 2-Tahap** (Pin Digital `D2` `INPUT_PULLUP`):
-     - Tekanan ke-1: Memicu akuisisi **Citra Atas Daun (Adaksial)**.
-     - Tekanan ke-2 (setelah daun dibalik di atas *Flip-Stage*): Memicu akuisisi **Citra Bawah Daun (Abaksial)** dan memulai analisis AI otomatis.
-   - Menampilkan indikator status sistem (Siaga, Menunggu Balik Daun, Memproses AI, Selesai/Alert) pada LED onboard/matriks UNO Q.
+2. **Sistem Pencahayaan Optik Independen (Lampu LED Mini Sentuh USB Type-C):**
+   - Pencahayaan ruang uji di dalam casing menggunakan **Lampu LED Mini Sentuh (*capacitive touch* pada bagian depan casing lampu)** dengan baterai isi ulang **USB Type-C** yang berdiri secara **independen dan tidak terhubung** ke pin GPIO/PWM maupun jalur daya Arduino UNO Q.
+   - Pemilihan lampu independen memberikan tiga keuntungan nyata di lapangan: respons aktivasi instan (hanya sekali sentuh depan lampu), intensitas cahaya jauh lebih terang serta merata pada objek daun, dan tidak membebani arus pasokan daya Arduino UNO Q agar USB Webcam maupun inferensi AI tetap stabil.
+   - *(Catatan modul STM32U585 pada Arduino UNO Q)*: Sketsa `stm32_rig_controller.ino` disediakan secara opsional untuk membaca indikator/tombol fisik melalui komunikasi IPC/Serial (`115200 bps`), namun pencahayaan utama rig tetap berdiri mandiri memakai Lampu LED Mini Sentuh USB Type-C.
 
 ### B. Wireless Microclimate Field Node: ESP32 DevKit V1
 Dipasang langsung pada petak/baki tanaman kangkung dan mengirim data ke UNO Q via Wi-Fi (`HTTP POST JSON` setiap 30–60 detik):
@@ -54,7 +51,7 @@ Dipasang langsung pada petak/baki tanaman kangkung dan mengirim data ke UNO Q vi
 ### C. Desain Mekanik & Media Implementasi Lomba ("Smart Tray & Flip-Stage Kit")
 Untuk kemudahan *pitching* di hadapan dewan juri dan ergonomi di lahan:
 1. **Overhead Gantry + Non-Destructive Matte-Black Flip-Stage:**
-   - Kamera USB + LED Diffuser Ring dipasang menghadap ke bawah pada jarak fokus tetap ($\pm 20\text{ cm}$).
+   - Kamera USB dipasang menghadap ke bawah pada jarak fokus tetap ($\pm 20\text{ cm}$), didampingi **Lampu LED Mini Sentuh USB Type-C independen** di dalam casing agar ruang potret lebih terang dan cepat dinyalakan tanpa menarik daya dari UNO Q.
    - Tepat di bawah kamera setinggi kanopi dipasang **Pelat Sandaran Hitam Doff (*In-Situ Flip-Stage* ukuran $10 \times 10\text{ cm}$ bercelah tangkai)**. Daun diselipkan di atas pelat hitam ini tanpa dipetik dari batangnya untuk difoto bagian atasnya, lalu dibalik untuk difoto bagian bawahnya.
    - Fungsi ganda: Menjaga jarak fokus kamera 100% konsisten (anti-blur) dan mengisolasi daun sampel dari keruwetan daun lain/tanah di bawahnya.
 2. **3-in-1 Modular Demo Tray (Baki 3 Skenario Penjurian):**
@@ -168,7 +165,7 @@ Web Application disajikan langsung oleh FastAPI (`Jinja2 / Static HTML5 + Tailwi
 1. **Menu 1: `🔍 Inspeksi` (Beranda & Dual-Surface AI Scanner):**
    - Menampilkan *status bar* ringkas (HST saat ini, Suhu, RH, Topsoil Moisture).
    - **Alur Interaktif 4 Langkah:**
-     1. **Capture Sisi 1 (Atas Daun):** Tekan tombol di HP atau tombol fisik UNO Q $\rightarrow$ Foto Atas Daun langsung tampil di Kotak 1.
+     1. **Capture Sisi 1 (Atas Daun):** Sentuh bagian depan lampu LED mini agar ruang potret terang, lalu tekan tombol di antarmuka Web $\rightarrow$ Foto Atas Daun langsung tampil di Kotak 1.
      2. **Capture Sisi 2 (Bawah Daun):** Muncul instruksi *"Balik Daun"* $\rightarrow$ Tekan tombol lagi $\rightarrow$ Foto Bawah Daun langsung tampil di Kotak 2.
      3. **Animasi Pemrosesan AI (*Dual Laser Scanning*):** Efek sinar pemindai menyapu kedua foto disertai teks tahapan Lapis 1 s/d Lapis 4 dan Fusi Mikroklimat (~1.2 detik).
      4. **Tampilan Hasil & Solusi:** Tombol *toggle* **Foto Asli vs Overlay Mask Penyakit** (untuk Atas & Bawah Daun), rincian `Severity Atas (%)`, `Severity Bawah (%)`, `Severity Final (%)`, **Kartu Keputusan Berwarna**, dan **Daftar Solusi Pencegahan/Penanganan**.
@@ -181,7 +178,7 @@ Web Application disajikan langsung oleh FastAPI (`Jinja2 / Static HTML5 + Tailwi
    - Galeri kartu riwayat inspeksi sebelumnya (lengkap dengan foto Atas/Bawah, mask, dan rekomendasi).
 4. **Menu 4: `⚙️ Kebun & Alat` (Profil Tanam Otomatis & Mode Simulasi Juri):**
    - Pengaturan **Tanggal Mulai Tanam** & **Varietas Kangkung** (agar HST dihitung otomatis setiap hari tanpa perlu input berulang).
-   - Status kesehatan hardware (ESP32 Online/Offline, Kamera USB, MCU STM32, tombol uji LED Ring).
+   - Status kesehatan hardware (ESP32 Online/Offline, Kamera USB, pemakaian RAM UNO Q, serta informasi pencahayaan Lampu LED Mini Sentuh USB Type-C independen).
    - **Panel Mode Simulasi Penjurian (*Judge Demo Override*):** Memungkinkan pengujian cepat berbagai kombinasi umur HST dan kondisi cuaca ekstrem saat presentasi lomba.
 
 ---
@@ -190,7 +187,7 @@ Web Application disajikan langsung oleh FastAPI (`Jinja2 / Static HTML5 + Tailwi
 
 Proyek dibangun secara modular dengan struktur direktori berikut:
 1. `/firmware_esp32/` -> `esp32_field_node.ino`: Kode C++ Arduino IDE untuk ESP32 (Pembacaan DHT22, filter rata-rata 10 sampel ADC Soil Moisture Topsoil + kalibrasi gravimetri, pengiriman HTTP POST JSON ke FastAPI).
-2. `/firmware_uno_q_mcu/` -> `stm32_rig_controller.ino`: Kode C++ untuk sisi STM32U585 pada Arduino UNO Q (Kontrol PWM LED Diffuser Ring Pin D3, pembacaan tombol trigger fisik 2-tahap Pin D2 dengan *debounce*, indikator LED matriks, komunikasi Serial/IPC ke Linux MPU).
+2. `/firmware_uno_q_mcu/` -> `stm32_rig_controller.ino`: Sketsa referensi/opsional untuk sisi STM32U585 pada Arduino UNO Q (komunikasi Serial/IPC dan pembacaan trigger/status opsional; pencahayaan casing aktual memakai Lampu LED Mini Sentuh USB Type-C independen tanpa koneksi pin D3 UNO Q).
 3. `/ai_training/` -> Pipeline pelatihan PyTorch di PC/Google Colab:
    - `dataset_pipeline.py` (Split 70/15/15 anti-*data leakage*, augmentasi, & *semi-automated pseudo-labeling* CIELAB/HSV).
    - `train_mobilenet_gating.py` (Training Tahap 1 MobileNetV2 + *Hard Negative Mining* + *Label Smoothing*).
@@ -198,7 +195,7 @@ Proyek dibangun secara modular dengan struktur direktori berikut:
    - `evaluate_and_export_onnx.py` (Kalkulasi metrik akademik: Accuracy, Macro-F1, Pixel Accuracy, mIoU, Dice Score, MAE, RMSE, $R^2$, serta ekspor ke `.onnx`).
 4. `/edge_backend/` -> Layanan Python terpadu di Debian Linux UNO Q:
    - `main.py` (FastAPI server: *hosting* Web App, endpoints `/api/v1/telemetry`, `/api/v1/capture/{side}`, `/api/v1/analyze-dual`, `/api/v1/history`, `/api/v1/settings`, dan `/api/v1/demo-simulate`).
-   - `camera_service.py` (OpenCV USB Webcam 1080p capture + protokol sinkronisasi LED Ring via STM32 + *5-frame buffer flush* + auto-cleanup).
+   - `camera_service.py` (OpenCV USB Webcam on-demand MJPEG capture + manajemen USB Host Watchdog + *buffer flush* + auto-cleanup; pencahayaan casing mandiri menggunakan Lampu LED Mini Sentuh USB Type-C).
    - `ai_inference.py` (Implementasi **5-Stage High-Precision Vision Pipeline**: CIELAB CLAHE $\rightarrow$ ExG/HSV Background Suppression $\rightarrow$ ONNX Runtime Dual-Check MobileNetV2 & U-Net $256 \times 256$ $\rightarrow$ Morphological & Shadow Filter $\rightarrow$ Kalkulasi *Dual-Surface Severity* & Overlay Mask).
    - `decision_engine.py` (Algoritma gradien *Post-Rain Heat Spike*, disambiguasi stres air topsoil, dan 7 aturan matriks keputusan HST).
    - `database.py` (Skema tabel SQLite3 untuk telemetri, riwayat inspeksi 2 sisi daun, dan konfigurasi profil kebun).

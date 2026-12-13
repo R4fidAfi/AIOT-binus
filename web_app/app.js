@@ -892,7 +892,7 @@ async function stopLiveWebcamToStandby(silent = false) {
   APP_STATE.capturePhase = isTop ? 'TOP_STANDBY' : 'BOTTOM_STANDBY';
   renderSingleCameraUI();
   if (!silent) {
-    showToast('Kamera dimatikan (Webcam & Lampu LED Mati).');
+    showToast('Kamera USB dimatikan (Mode Standby Hemat RAM).');
   }
 }
 
@@ -1082,6 +1082,82 @@ function switchSurfaceView(side, mode) {
 }
 
 /* ================= STEP 4: RENDER DECISION & SOLUTION REPORT ================= */
+function escapeSafeText(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatGatingConfPct(confVal) {
+  const num = Number(confVal || 0);
+  if (!Number.isFinite(num) || num <= 0) return '0.0';
+  const pct = num <= 1.0 ? num * 100.0 : num;
+  return Math.min(100.0, pct).toFixed(1);
+}
+
+const FALLBACK_DISEASE_CAUSES = {
+  brontok: {
+    disease_key: 'brontok',
+    disease_name: 'Karat Putih / Brontok (White Blister - Albugo)',
+    primary_agent: 'Organisme oomycete / jamur air Albugo ipomoeae-aquaticae (membentuk bintil spora putih seperti kapur pada daun).',
+    weather_trigger: 'Perubahan cuaca ekstrem: udara panas terik lalu tiba-tiba hujan deras, atau embun/hujan lembap (RH > 80%) disusul panas terik sehingga spora Albugo cepat berkecambah menjadi brontok.',
+    field_factors: 'Jarak tanam terlalu rapat, sirkulasi udara kurang, atau penyiraman dari atas daun pada sore/malam hari.',
+  },
+  klorosis: {
+    disease_key: 'klorosis',
+    disease_name: 'Klorosis / Daun Menguning (Yellow Leaf)',
+    primary_agent: 'Gangguan pembentukan klorofil akibat kekurangan hara (Nitrogen, Besi, Magnesium), stres akar, atau infeksi awal patogen.',
+    weather_trigger: 'Panas terik berkepanjangan (stres kekeringan/penguapan tinggi) atau hujan deras terus-menerus yang memicu genangan serta pencucian hara Nitrogen (leaching).',
+    field_factors: 'Lembab tanah terlalu kering (< 35%) atau terlalu becek, serta pemupukan Nitrogen belum merata.',
+  },
+  bercak_coklat: {
+    disease_key: 'bercak_coklat',
+    disease_name: 'Bercak Coklat / Busuk Daun (Brown Rust / Cercospora)',
+    primary_agent: 'Infeksi jamur nekrotrofik Cercospora sp., Rhizoctonia solani, dan jamur karat daun yang merusak jaringan sel hingga coklat tua.',
+    weather_trigger: 'Hujan deras dengan percikan air tanah (rain splash) yang menaikkan spora ke daun, lalu diperparah udara lembap hangat (suhu 26-32 C, RH > 80%).',
+    field_factors: 'Drainase bedengan tergenang dan sisa daun sakit tertinggal di atas tanah.',
+  },
+};
+
+function resolveDiseaseCauseInfo(rec) {
+  const pm = (rec && rec.pipeline_metrics) || {};
+  const direct = (rec && rec.disease_cause) || pm.disease_cause;
+  if (direct && typeof direct === 'object' && direct.disease_key) {
+    return direct;
+  }
+  const sevFinal = Number((rec && rec.severity_final) || 0);
+  if (sevFinal <= 0) {
+    return { disease_key: 'sehat' };
+  }
+  const pLow = String((rec && rec.pathogen_detected) || '').toLowerCase();
+  if (pLow.includes('karat putih') || pLow.includes('brontok') || pLow.includes('white blister') || pLow.includes('albugo')) {
+    return { ...FALLBACK_DISEASE_CAUSES.brontok };
+  }
+  if (pLow.includes('bercak coklat') || pLow.includes('busuk daun') || pLow.includes('brown rust') || pLow.includes('cercospora') || pLow.includes('nekrosis')) {
+    return { ...FALLBACK_DISEASE_CAUSES.bercak_coklat };
+  }
+  if (pLow.includes('menguning') || pLow.includes('klorosis') || pLow.includes('yellow') || pLow.includes('chlorosis')) {
+    return { ...FALLBACK_DISEASE_CAUSES.klorosis };
+  }
+  return { disease_key: 'sehat' };
+}
+
+function buildDiseaseCauseHtml(cause) {
+  if (!cause || cause.disease_key === 'sehat') return '';
+  const agent = escapeSafeText(cause.primary_agent || '');
+  const trigger = escapeSafeText(cause.weather_trigger || '');
+  const factors = escapeSafeText(cause.field_factors || '');
+  const sensorCtx = cause.sensor_context ? `<div class="text-[11px] text-amber-900/90 font-mono-num pt-0.5">Sensor Kebun: ${escapeSafeText(cause.sensor_context)}</div>` : '';
+  return `
+    <div><strong>Agen/Patogen:</strong> ${agent}</div>
+    <div><strong>Pemicu Cuaca Ekstrem:</strong> ${trigger}</div>
+    <div><strong>Faktor Lapangan:</strong> ${factors}</div>
+    ${sensorCtx}
+  `;
+}
+
 function renderDecisionResult(res) {
   const container = document.getElementById('decisionResultContainer');
   const card = document.getElementById('decisionMainCard');
@@ -1130,6 +1206,19 @@ function renderDecisionResult(res) {
 
   const rowPathogen = document.getElementById('tableRowPathogen');
   rowPathogen.textContent = `${res.pathogen_detected || 'Tidak Ada Penyakit'} (${res.severity_category || 'Sehat'})`;
+
+  const rowCauseContainer = document.getElementById('rowDiseaseCauseContainer');
+  const rowCauseCell = document.getElementById('tableRowDiseaseCause');
+  const causeInfo = resolveDiseaseCauseInfo(res);
+  if (rowCauseContainer && rowCauseCell) {
+    if (causeInfo && causeInfo.disease_key && causeInfo.disease_key !== 'sehat') {
+      rowCauseCell.innerHTML = buildDiseaseCauseHtml(causeInfo);
+      rowCauseContainer.classList.remove('hidden');
+    } else {
+      rowCauseCell.innerHTML = '';
+      rowCauseContainer.classList.add('hidden');
+    }
+  }
 
   const soilNum = Number(res.soil_moisture || 62);
   const tempNum = Number(res.temperature || 28.8);
@@ -1684,6 +1773,17 @@ async function openInspectionDetailModal(inspectionId) {
   if (titleEl) titleEl.textContent = rec.decision_title || 'Pemeriksaan';
   if (sevFinalEl) sevFinalEl.textContent = `${Number(rec.severity_final).toFixed(1)}%`;
   if (recEl) recEl.textContent = rec.recommendation || '-';
+  const valCauseBox = document.getElementById('valModalDiseaseCauseBox');
+  const modalCauseInfo = resolveDiseaseCauseInfo(rec);
+  if (valCauseBox) {
+    if (modalCauseInfo && modalCauseInfo.disease_key && modalCauseInfo.disease_key !== 'sehat') {
+      valCauseBox.innerHTML = `<div class="font-bold text-amber-900">Penyebab &amp; Pemicu (${escapeSafeText(modalCauseInfo.disease_name || rec.pathogen_detected)})</div>${buildDiseaseCauseHtml(modalCauseInfo)}`;
+      valCauseBox.classList.remove('hidden');
+    } else {
+      valCauseBox.innerHTML = '';
+      valCauseBox.classList.add('hidden');
+    }
+  }
 
   // Daun Atas
   const topOrig = document.getElementById('valModalTopOrig');
@@ -1694,7 +1794,7 @@ async function openInspectionDetailModal(inspectionId) {
   if (topMask) topMask.src = rec.img_top_mask || '';
   if (topSev) topSev.textContent = `${Number(rec.severity_top).toFixed(1)}%`;
   if (topGating) {
-    topGating.textContent = `Gating: ${rec.gating_top_class} (${(Number(rec.gating_top_conf) * 100).toFixed(0)}%)`;
+    topGating.textContent = `Gating: ${rec.gating_top_class} (${formatGatingConfPct(rec.gating_top_conf)}%)`;
   }
 
   // Daun Bawah
@@ -1706,7 +1806,7 @@ async function openInspectionDetailModal(inspectionId) {
   if (bottomMask) bottomMask.src = rec.img_bottom_mask || '';
   if (bottomSev) bottomSev.textContent = `${Number(rec.severity_bottom).toFixed(1)}%`;
   if (bottomGating) {
-    bottomGating.textContent = `Gating: ${rec.gating_bottom_class} (${(Number(rec.gating_bottom_conf) * 100).toFixed(0)}%)`;
+    bottomGating.textContent = `Gating: ${rec.gating_bottom_class} (${formatGatingConfPct(rec.gating_bottom_conf)}%)`;
   }
 
   // Sensor
@@ -1882,19 +1982,15 @@ async function clearManualHstOverride() {
 }
 
 async function testLedRing(state) {
-  const pwm = parseInt(document.getElementById('sliderLedPwm').value || '220', 10);
+  const slider = document.getElementById('sliderLedPwm');
+  const pwm = slider ? parseInt(slider.value || '220', 10) : 220;
   try {
-    const res = await fetch('/api/v1/hardware/led-test', {
+    await fetch('/api/v1/hardware/led-test', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ state, pwm }),
     });
-    const data = await res.json();
-    if (state) {
-      showToast(`Lampu LED Kamera menyala (Kecerahan ${data.led_bridge.pwm}/255)`);
-    } else {
-      showToast('Lampu LED Kamera dimatikan');
-    }
+    showToast('Pencahayaan memakai Lampu LED Mini Sentuh USB Type-C (independen, non-UNO Q).');
   } catch (err) {
     console.error('LED test error:', err);
   }

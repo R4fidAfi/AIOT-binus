@@ -111,7 +111,125 @@ def categorize_severity(severity_pct: float) -> str:
         return "Kerusakan Sangat Berat (> 30.0%)"
 
 
-def evaluate_multimodal_decision(
+_DISEASE_CAUSE_PROFILES: Dict[str, Dict[str, str]] = {
+    "brontok": {
+        "disease_key": "brontok",
+        "disease_name": "Karat Putih / Brontok (White Blister - Albugo)",
+        "primary_agent": (
+            "Organisme oomycete / jamur air Albugo ipomoeae-aquaticae "
+            "(menyerang stomata bawah daun lalu memecah menjadi bintil spora putih seperti kapur)."
+        ),
+        "weather_trigger": (
+            "Perubahan cuaca ekstrem: udara sangat panas terik yang tiba-tiba diguyur hujan deras, "
+            "atau hujan/embun malam lembap (RH > 80%) yang langsung disusul terik matahari. "
+            "Uap air panas-lembap yang terperangkap di bawah daun membuat zoospora/sporangia Albugo berkecambah cepat "
+            "dan memunculkan bintil brontok dalam 24-48 jam."
+        ),
+        "field_factors": (
+            "Jarak tanam terlalu rapat sehingga sirkulasi angin terhambat, serta penyiraman dari atas daun pada sore atau malam hari."
+        ),
+    },
+    "klorosis": {
+        "disease_key": "klorosis",
+        "disease_name": "Klorosis / Daun Menguning (Yellow Leaf)",
+        "primary_agent": (
+            "Gangguan sintesis klorofil (zat hijau daun) akibat defisiensi hara (terutama Nitrogen, Zat Besi, atau Magnesium), "
+            "stres perakaran, maupun fase awal serangan patogen."
+        ),
+        "weather_trigger": (
+            "Cuaca ekstrem: panas terik berkepanjangan yang memicu penguapan tinggi hingga akar stres kekeringan, "
+            "atau hujan deras terus-menerus yang menggenangi bedengan, mengurangi oksigen akar, dan melunturkan hara Nitrogen (leaching). "
+            "Peralihan mendadak dari panas ke hujan lebat juga memicu stres osmotik tanaman."
+        ),
+        "field_factors": (
+            "Lembab tanah lapisan atas terlalu kering (< 35%) atau terlalu becek/tergenang, serta pemupukan Nitrogen belum merata."
+        ),
+    },
+    "bercak_coklat": {
+        "disease_key": "bercak_coklat",
+        "disease_name": "Bercak Coklat / Busuk Daun (Brown Rust / Cercospora)",
+        "primary_agent": (
+            "Infeksi cendawan nekrotrofik Cercospora sp., Rhizoctonia solani, dan jamur karat daun "
+            "yang merusak jaringan sel daun hingga mengering berwarna coklat tua."
+        ),
+        "weather_trigger": (
+            "Hujan deras disertai percikan air tanah (rain splash) yang melontarkan spora jamur dari tanah ke daun, "
+            "diikuti udara hangat dan sangat lembap setelah hujan (suhu 26-32 C, RH > 80%) sehingga spora mudah menembus jaringan daun."
+        ),
+        "field_factors": (
+            "Drainase bedengan tergenang, sisa daun sakit tertinggal di tanah, dan penyiraman bertekanan tinggi ke permukaan tanah."
+        ),
+    },
+}
+
+
+def get_disease_cause_info(
+    pathogen_detected: str,
+    temperature: float,
+    humidity: float,
+    soil_moisture: float,
+    post_rain_heat_spike: bool = False,
+) -> Dict[str, Any]:
+    """
+    Provide agronomic etiology and extreme-weather trigger explanation
+    exclusively for the 3 detected kangkung disease classes.
+    Returns a clean non-disease status for Healthy leaves.
+    """
+    p_low = (pathogen_detected or "").lower()
+    sensor_notes = [
+        f"Suhu {temperature:.1f} C",
+        f"RH Udara {humidity:.0f}%",
+        f"Lembab Tanah {soil_moisture:.0f}%",
+    ]
+    if post_rain_heat_spike:
+        sensor_notes.append("Pemicu aktif: lonjakan panas pasca-hujan/lembap tinggi")
+
+    if any(k in p_low for k in ("karat putih", "brontok", "white blister", "albugo")):
+        key = "brontok"
+    elif any(k in p_low for k in ("bercak coklat", "busuk daun", "brown rust", "cercospora", "nekrosis")):
+        key = "bercak_coklat"
+    elif any(k in p_low for k in ("menguning", "klorosis", "yellow", "chlorosis")):
+        key = "klorosis"
+    else:
+        return {
+            "disease_key": "sehat",
+            "disease_name": "Tidak Ada Penyakit (Daun Sehat)",
+            "primary_agent": "Tidak ada patogen terdeteksi pada permukaan atas maupun bawah daun.",
+            "weather_trigger": (
+                "Cuaca terpantau waspada perubahan suhu-lembap pasca hujan; pertahankan sirkulasi udara kebun."
+                if post_rain_heat_spike
+                else "Mikroklimat saat ini tidak memicu lesi penyakit pada daun."
+            ),
+            "field_factors": "Penjelasan penyebab penyakit hanya ditampilkan apabila terdeteksi salah satu dari 3 penyakit target.",
+            "sensor_context": " | ".join(sensor_notes),
+            "summary": (
+                "Daun terdeteksi sehat (0% kerusakan). Penjelasan penyebab penyakit hanya berlaku untuk "
+                "3 kelas penyakit (Karat Putih/Brontok, Daun Menguning/Klorosis, atau Bercak Coklat/Nekrosis)."
+            ),
+        }
+
+    profile = _DISEASE_CAUSE_PROFILES[key]
+    soil_extra = ""
+    if key == "klorosis" and soil_moisture < 35.0:
+        soil_extra = f" Catatan sensor: Lembab Tanah rendah ({soil_moisture:.0f}%), memperkuat dugaan stres air/hara."
+    elif key == "brontok" and post_rain_heat_spike:
+        soil_extra = " Catatan sensor: Pola cuaca 'Habis Hujan Langsung Panas' terdeteksi dan memicu pelepasan spora Albugo."
+
+    return {
+        "disease_key": profile["disease_key"],
+        "disease_name": profile["disease_name"],
+        "primary_agent": profile["primary_agent"],
+        "weather_trigger": profile["weather_trigger"] + soil_extra,
+        "field_factors": profile["field_factors"],
+        "sensor_context": " | ".join(sensor_notes),
+        "summary": (
+            f"Penyebab Utama: {profile['primary_agent']} "
+            f"Pemicu Cuaca Ekstrem: {profile['weather_trigger']}{soil_extra}"
+        ),
+    }
+
+
+def _select_multimodal_decision(
     severity_top: float,
     severity_bottom: float,
     severity_final: float,
@@ -119,21 +237,12 @@ def evaluate_multimodal_decision(
     hst: int,
     variety: str,
     temperature: float,
-    humidity: float,
     soil_moisture: float,
     post_rain_heat_spike: bool,
+    phase_info: Dict[str, Any],
+    sev_cat: str,
+    topsoil_dry: bool,
 ) -> Dict[str, Any]:
-    """
-    Execute the 7-Condition Multimodal Decision Matrix combining:
-    - Dual-Surface AI Severity (Top + Bottom)
-    - Lembab Tanah (3-5 cm depth)
-    - Canopy Microclimate & Post-Rain Heat Spike
-    - Plant Age in Days (Umur Hari)
-    """
-    hst = max(1, int(hst))
-    phase_info = get_hst_phase_info(hst)
-    sev_cat = categorize_severity(severity_final)
-    topsoil_dry = soil_moisture < 35.0
 
     # CASE A: No pathogen lesions detected on either leaf surface (Severity == 0%)
     if severity_final <= 0.0:
@@ -288,3 +397,53 @@ def evaluate_multimodal_decision(
                 ],
                 "economic_impact": "Menyelamatkan hasil panen (Mencegah kerugian 50% dibuang) & hemat biaya pestisida.",
             }
+
+
+def evaluate_multimodal_decision(
+    severity_top: float,
+    severity_bottom: float,
+    severity_final: float,
+    pathogen_detected: str,
+    hst: int,
+    variety: str,
+    temperature: float,
+    humidity: float,
+    soil_moisture: float,
+    post_rain_heat_spike: bool,
+) -> Dict[str, Any]:
+    """
+    Execute the 7-Condition Multimodal Decision Matrix combining:
+    - Dual-Surface AI Severity (Top + Bottom)
+    - Lembab Tanah (3-5 cm depth)
+    - Canopy Microclimate & Post-Rain Heat Spike
+    - Plant Age in Days (Umur Hari)
+    Plus pathogen etiology & extreme-weather trigger explanation for the 3 diseases.
+    """
+    hst = max(1, int(hst))
+    phase_info = get_hst_phase_info(hst)
+    sev_cat = categorize_severity(severity_final)
+    topsoil_dry = soil_moisture < 35.0
+
+    result = _select_multimodal_decision(
+        severity_top=severity_top,
+        severity_bottom=severity_bottom,
+        severity_final=severity_final,
+        pathogen_detected=pathogen_detected,
+        hst=hst,
+        variety=variety,
+        temperature=temperature,
+        soil_moisture=soil_moisture,
+        post_rain_heat_spike=post_rain_heat_spike,
+        phase_info=phase_info,
+        sev_cat=sev_cat,
+        topsoil_dry=topsoil_dry,
+    )
+    cause_target = pathogen_detected if severity_final > 0.0 else "Tidak Ada Penyakit (Daun Sehat)"
+    result["disease_cause"] = get_disease_cause_info(
+        pathogen_detected=cause_target,
+        temperature=temperature,
+        humidity=humidity,
+        soil_moisture=soil_moisture,
+        post_rain_heat_spike=post_rain_heat_spike,
+    )
+    return result

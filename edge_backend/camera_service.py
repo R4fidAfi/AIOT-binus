@@ -1,11 +1,13 @@
 """
-Camera Acquisition, On-Demand Live MJPEG Streamer & STM32U585 LED Diffuser Ring Sync Service.
+Camera Acquisition, On-Demand Live MJPEG Streamer & Optional STM32 Rig Bridge Service.
 Designed specifically for Arduino UNO Q (Qualcomm Dragonwing QRB2210, 2 GB RAM):
 1. Default state: Camera is 100% OFF (0% CPU, 0 MB camera buffer).
-2. On 'Nyalakan Kamera': Opens USB Webcam at 640x480 @ 10 FPS (MJPG) + turns ON LED Ring (Pin D3).
-3. On 'Ambil Foto': Captures the live frame and IMMEDIATELY releases the USB Webcam & turns OFF LED Ring
+2. Casing Lighting: Uses standalone capacitive touch mini LED lamp (USB Type-C rechargeable),
+   independent from Arduino UNO Q pins/power for faster tap turn-on & brighter illumination.
+3. On 'Nyalakan Kamera': Opens USB Webcam at 640x480 @ 10 FPS (MJPG).
+4. On 'Ambil Foto': Captures the live frame and IMMEDIATELY releases the USB Webcam
    so 100% of CPU & RAM are free for the 5-Stage AI Pipeline.
-4. Auto-Sleep Guardrail: Automatically turns off camera after 60 seconds of inactivity.
+5. Auto-Sleep Guardrail: Automatically turns off camera stream after inactivity.
 """
 
 import glob
@@ -97,9 +99,9 @@ if os.name != "nt":
 
 class STM32RigBridge:
     """
-    Hardware Bridge to STM32U585 MCU on Arduino UNO Q (Serial/IPC).
-    Controls Pin D3 (PWM LED Diffuser Ring 5V) and reads Pin D2 (Physical Trigger Button).
-    Gracefully operates in virtual mode when running on development PC before UNO Q attachment.
+    Optional Hardware Bridge to STM32U585 MCU on Arduino UNO Q (Serial/IPC).
+    Note: Final casing illumination uses a standalone capacitive-touch Type-C mini LED lamp
+    (electrically independent from UNO Q Pin D3); legacy LED serial helpers remain no-op safe.
     """
 
     def __init__(self, serial_port: Optional[str] = None, baudrate: int = 115200):
@@ -163,7 +165,7 @@ class STM32RigBridge:
             return {
                 "led_on": self.led_on,
                 "pwm": self.pwm_value,
-                "pin": "D3 (PWM MOSFET)",
+                "pin": "Standalone Type-C Touch LED (UNO Q Pin D3 Unused)",
                 "mcu_mode": "HARDWARE_IPC" if self.mcu_connected else "READY_BRIDGE",
                 "timestamp": datetime.now().strftime("%H:%M:%S"),
             }
@@ -543,7 +545,7 @@ class OnDemandWebcamController:
     2. Delivers zero-lag MJPEG stream (~20 FPS) via CameraWorkerThread while live.
     3. Thread-safe single-reader architecture: only CameraWorkerThread reads from cv2.VideoCapture.
     4. Auto-resizes high-resolution webcam frames to 640x480 to keep CPU load minimal.
-    5. Disconnect detection: automatically pauses camera and turns off LED ring when all client streams disconnect.
+    5. Disconnect detection: automatically pauses camera when all client streams disconnect.
     """
 
     def __init__(self, camera_index: int = 0):
@@ -563,8 +565,8 @@ class OnDemandWebcamController:
 
     def start_camera(self, side: str = "top") -> Dict[str, Any]:
         """
-        Turn ON LED Ring and open USB Webcam cleanly.
-        Ensures hardware indicator turns ON, V4L2 queue is brand new, and live preview starts immediately.
+        Open USB Webcam cleanly (illumination uses standalone Type-C capacitive-touch mini LED lamp).
+        Ensures V4L2 queue is brand new and live preview starts immediately.
         Idempotent: If camera is already actively running, avoids redundant hardware teardowns.
         """
         with self.lock:
@@ -654,8 +656,8 @@ class OnDemandWebcamController:
 
     def release_hardware(self) -> Dict[str, Any]:
         """
-        Completely releases the USB Webcam hardware handle (cap.release()), stops worker thread,
-        and turns OFF LED Ring. Frees all RAM and CPU, and ensures the physical webcam indicator LED turns OFF.
+        Completely releases the USB Webcam hardware handle (cap.release()) and stops worker thread.
+        Frees all RAM and CPU, and ensures the physical webcam indicator LED turns OFF.
         """
         with self.lock:
             self.is_streaming = False
@@ -952,7 +954,7 @@ def capture_leaf_surface(
                         break
                     time.sleep(0.04)
 
-        # Release hardware completely and turn off LED ring immediately after capturing frame
+        # Release hardware completely immediately after capturing frame
         webcam_controller.release_hardware()
 
     # Validasi keras: Jangan pernah simpan bingkai diagnostik terputus atau frame kosong ke disk
@@ -979,7 +981,7 @@ def capture_leaf_surface(
         "side_label": "Permukaan Atas (Adaksial)" if side == "top" else "Permukaan Bawah (Abaksial)",
         "source_mode": source_mode,
         "hardware_kept_warm": webcam_controller.cap is not None and webcam_controller.cap.isOpened(),
-        "led_sync_protocol": "LIVE_STREAM -> CAPTURE_FRAME -> PAUSE_STREAM_KEEP_HW_WARM",
+        "led_sync_protocol": "INDEPENDENT_TOUCH_LED_TYPE_C • CAPTURE -> RELEASE_HW",
         "capture_ms": elapsed_ms,
         "resolution": f"{frame.shape[1]}x{frame.shape[0]}",
     }

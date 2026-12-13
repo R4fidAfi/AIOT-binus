@@ -43,6 +43,7 @@ from .database import (
 from .decision_engine import (
     detect_post_rain_heat_spike,
     evaluate_multimodal_decision,
+    get_disease_cause_info,
     get_hst_phase_info,
 )
 
@@ -271,6 +272,7 @@ def seed_initial_inspections_if_empty() -> None:
                 "pipeline_metrics": {
                     "asymmetry_analysis": ai_res["asymmetry_analysis"],
                     "economic_impact": dec["economic_impact"],
+                    "disease_cause": dec.get("disease_cause", {}),
                     "top_timing": ai_res["top"]["timing_ms"],
                     "bottom_timing": ai_res["bottom"]["timing_ms"],
                 },
@@ -403,7 +405,8 @@ def api_get_status() -> Dict[str, Any]:
         },
         "hardware": {
             "mpu": "Qualcomm Dragonwing QRB2210 (Debian Linux - FastAPI Unified)",
-            "mcu": "STM32U585 (LED Ring Pin D3 PWM + Trigger Button Pin D2)",
+            "mcu": "STM32U585 (Onboard UNO Q; Pencahayaan: Lampu LED Mini Sentuh Type-C Independen)",
+            "lighting_mode": "Lampu LED Mini Sentuh (Cas USB Type-C, Terpisah dari UNO Q)",
             "ram_footprint_est_mb": 640,
             "led_ring_state": rig_bridge.led_on,
             "led_pwm": settings["led_brightness_pwm"],
@@ -478,7 +481,8 @@ def api_export_telemetry_csv(range: str = "all", limit: Optional[int] = None) ->
 def api_start_live_webcam(payload: Optional[CameraControlPayload] = None) -> Dict[str, Any]:
     """
     Triggered when user clicks 'Nyalakan Kamera'.
-    Opens the USB Webcam on Arduino UNO Q (640x480 @ 10 FPS) and turns ON the LED Ring (Pin D3).
+    Opens the USB Webcam on Arduino UNO Q (640x480 @ 10 FPS).
+    Casing illumination uses the standalone Type-C capacitive touch mini LED lamp (non-UNO Q).
     """
     side = payload.side if (payload and payload.side) else "top"
     info = webcam_controller.start_camera(side=side)
@@ -488,8 +492,8 @@ def api_start_live_webcam(payload: Optional[CameraControlPayload] = None) -> Dic
 @app.post("/api/v1/camera/stop")
 def api_stop_live_webcam() -> Dict[str, Any]:
     """
-    Stops live stream, completely releases the USB Webcam hardware handle (turns OFF webcam LED indicator),
-    and turns OFF the LED Ring.
+    Stops live stream and completely releases the USB Webcam hardware handle
+    so 100% CPU/RAM remain available for AI inference.
     """
     info = webcam_controller.release_hardware()
     return {"status": "CAMERA_OFF", "camera": info}
@@ -515,6 +519,20 @@ def api_stream_live_webcam(side: str = "top") -> StreamingResponse:
         ),
         media_type="multipart/x-mixed-replace; boundary=frame",
     )
+
+
+@app.post("/api/v1/capture/reset")
+def api_reset_capture_session() -> Dict[str, Any]:
+    webcam_controller.release_hardware()
+    CURRENT_SESSION["top_abs_path"] = None
+    CURRENT_SESSION["top_url"] = None
+    CURRENT_SESSION["top_meta"] = None
+    CURRENT_SESSION["bottom_abs_path"] = None
+    CURRENT_SESSION["bottom_url"] = None
+    CURRENT_SESSION["bottom_meta"] = None
+    CURRENT_SESSION["last_updated_time"] = 0.0
+    rig_bridge.last_trigger_step = 0
+    return {"status": "RESET"}
 
 
 @app.post("/api/v1/capture/{side}")
@@ -583,20 +601,6 @@ async def api_capture_leaf_side(
             "bottom_url": CURRENT_SESSION["bottom_url"],
         },
     }
-
-
-@app.post("/api/v1/capture/reset")
-def api_reset_capture_session() -> Dict[str, Any]:
-    webcam_controller.release_hardware()
-    CURRENT_SESSION["top_abs_path"] = None
-    CURRENT_SESSION["top_url"] = None
-    CURRENT_SESSION["top_meta"] = None
-    CURRENT_SESSION["bottom_abs_path"] = None
-    CURRENT_SESSION["bottom_url"] = None
-    CURRENT_SESSION["bottom_meta"] = None
-    CURRENT_SESSION["last_updated_time"] = 0.0
-    rig_bridge.last_trigger_step = 0
-    return {"status": "RESET"}
 
 
 @app.post("/api/v1/analyze-dual")
@@ -679,6 +683,7 @@ def api_analyze_dual_surface(payload: Optional[AnalyzeDualPayload] = None) -> Di
     pipeline_metrics = {
         "asymmetry_analysis": ai_res["asymmetry_analysis"],
         "economic_impact": decision["economic_impact"],
+        "disease_cause": decision.get("disease_cause", {}),
         "pipeline_summary": ai_res["pipeline_summary"],
         "top_details": {
             "total_leaf_px": ai_res["top"]["total_leaf_px"],
@@ -735,12 +740,32 @@ def api_analyze_dual_surface(payload: Optional[AnalyzeDualPayload] = None) -> Di
     record["id"] = row_id
     record["hst_info"] = get_hst_phase_info(hst)
     record["weather_radar"] = spike_info
+    record["disease_cause"] = decision.get("disease_cause", {})
     return record
+
+
+def _ensure_record_disease_cause(rec: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure older DB history records expose structured disease_cause for the 3 diseases."""
+    pm = rec.get("pipeline_metrics") or {}
+    existing = pm.get("disease_cause")
+    if isinstance(existing, dict) and existing.get("disease_key"):
+        rec["disease_cause"] = existing
+        return rec
+    sev = float(rec.get("severity_final") or 0.0)
+    target = rec.get("pathogen_detected", "") if sev > 0.0 else "Tidak Ada Penyakit (Daun Sehat)"
+    rec["disease_cause"] = get_disease_cause_info(
+        pathogen_detected=target,
+        temperature=float(rec.get("temperature") or 28.0),
+        humidity=float(rec.get("humidity") or 75.0),
+        soil_moisture=float(rec.get("soil_moisture") or 60.0),
+        post_rain_heat_spike=bool(rec.get("post_rain_heat_spike")),
+    )
+    return rec
 
 
 @app.get("/api/v1/history")
 def api_get_inspection_history(limit: int = 20) -> Dict[str, Any]:
-    records = get_inspection_history(limit=limit)
+    records = [_ensure_record_disease_cause(r) for r in get_inspection_history(limit=limit)]
     # Build chronological trend points for Chart.js
     trend = [
         {
@@ -764,7 +789,7 @@ def api_get_inspection_detail(inspection_id: int) -> Dict[str, Any]:
     rec = get_inspection_by_id(inspection_id)
     if not rec:
         raise HTTPException(status_code=404, detail="Riwayat pemeriksaan tidak ditemukan")
-    return rec
+    return _ensure_record_disease_cause(rec)
 
 
 @app.delete("/api/v1/history/{inspection_id}")

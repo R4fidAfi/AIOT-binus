@@ -1,10 +1,15 @@
 /*
  * ============================================================================
- * Arduino UNO Q — STM32U585 Real-Time MCU Co-Processor Firmware
- * Controls:
- *   - Pin D3 (PWM Output -> Gate MOSFET IRLZ44N / 2N7000) : Lampu LED Diffuser Ring 5V
- *   - Pin D2 (Input Pull-up)                             : Tombol Fisik Pemicu Kamera
- *   - Pin D13 (Built-in LED)                             : Indikator Status Aktif
+ * Arduino UNO Q — STM32U585 Real-Time MCU Co-Processor Firmware (Opsional / Legacy)
+ * Catatan Implementasi Casing Final:
+ *   Pencahayaan utama rig inspeksi TIDAK lagi dihubungkan ke Pin D3 Arduino UNO Q,
+ *   melainkan memakai Lampu LED Mini Sentuh dengan pengisian daya USB Type-C yang
+ *   berdiri independen (sentuh casing depan lampu -> nyala lebih cepat & terang
+ *   tanpa membebani pasokan daya UNO Q).
+ * Controls (jika sketsa opsional dipakai):
+ *   - Pin D3 (Legacy PWM Output)  : Tidak dipakai pada casing LED Mini Type-C
+ *   - Pin D2 (Input Pull-up)      : Tombol Fisik Pemicu Kamera (opsional)
+ *   - Pin D13 (Built-in LED)      : Indikator Status Aktif
  * Synchronizes with Python FastAPI Backend on Qualcomm Dragonwing QRB2210 via Serial/IPC.
  * ============================================================================
  */
