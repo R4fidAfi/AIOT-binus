@@ -155,6 +155,24 @@ class PinVerifyPayload(BaseModel):
 DEFAULT_SYSTEM_PIN = "123456"
 
 
+def _build_surface_details(surface_res: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "total_leaf_px": surface_res["total_leaf_px"],
+        "lesion_px": surface_res["lesion_px"],
+        "white_pustule_px": surface_res["white_pustule_px"],
+        "yellow_chlorosis_px": surface_res.get("yellow_chlorosis_px", 0),
+        "brown_necrotic_px": surface_res.get("brown_necrotic_px", 0),
+        "pred_class_idx": surface_res.get("pred_class_idx", 0),
+        "pred_class_name": surface_res.get("pred_class_name", ""),
+        "disease_key": surface_res.get("disease_key", "sehat"),
+        "disease_label": surface_res.get("disease_label", "Daun Sehat"),
+        "removed_speckles": surface_res["removed_speckles"],
+        "removed_shadows": surface_res["removed_shadows"],
+        "tta_applied": surface_res["tta_applied"],
+        "timing_ms": surface_res["timing_ms"],
+    }
+
+
 def seed_initial_inspections_if_empty() -> None:
     """
     Generate 3 historical dual-surface inspections on first boot so Menu 3 (Riwayat & Tren)
@@ -237,6 +255,8 @@ def seed_initial_inspections_if_empty() -> None:
             humidity=item["rh"],
             soil_moisture=item["soil"],
             post_rain_heat_spike=bool(item["spike"]),
+            top_disease_key=ai_res.get("top_disease_key"),
+            bottom_disease_key=ai_res.get("bottom_disease_key"),
         )
         ts_str = (now - timedelta(hours=item["hours_ago"])).strftime("%Y-%m-%d %H:%M:%S")
         insert_inspection(
@@ -273,6 +293,9 @@ def seed_initial_inspections_if_empty() -> None:
                     "asymmetry_analysis": ai_res["asymmetry_analysis"],
                     "economic_impact": dec["economic_impact"],
                     "disease_cause": dec.get("disease_cause", {}),
+                    "has_mixed_diseases": ai_res.get("has_mixed_diseases", False),
+                    "top_details": _build_surface_details(ai_res["top"]),
+                    "bottom_details": _build_surface_details(ai_res["bottom"]),
                     "top_timing": ai_res["top"]["timing_ms"],
                     "bottom_timing": ai_res["bottom"]["timing_ms"],
                 },
@@ -677,6 +700,8 @@ def api_analyze_dual_surface(payload: Optional[AnalyzeDualPayload] = None) -> Di
         humidity=float(telemetry["humidity"]),
         soil_moisture=float(telemetry["soil_moisture"]),
         post_rain_heat_spike=bool(spike_info["is_spike"]),
+        top_disease_key=ai_res.get("top_disease_key"),
+        bottom_disease_key=ai_res.get("bottom_disease_key"),
     )
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -684,24 +709,10 @@ def api_analyze_dual_surface(payload: Optional[AnalyzeDualPayload] = None) -> Di
         "asymmetry_analysis": ai_res["asymmetry_analysis"],
         "economic_impact": decision["economic_impact"],
         "disease_cause": decision.get("disease_cause", {}),
+        "has_mixed_diseases": ai_res.get("has_mixed_diseases", False),
         "pipeline_summary": ai_res["pipeline_summary"],
-        "top_details": {
-            "total_leaf_px": ai_res["top"]["total_leaf_px"],
-            "lesion_px": ai_res["top"]["lesion_px"],
-            "removed_speckles": ai_res["top"]["removed_speckles"],
-            "removed_shadows": ai_res["top"]["removed_shadows"],
-            "tta_applied": ai_res["top"]["tta_applied"],
-            "timing_ms": ai_res["top"]["timing_ms"],
-        },
-        "bottom_details": {
-            "total_leaf_px": ai_res["bottom"]["total_leaf_px"],
-            "lesion_px": ai_res["bottom"]["lesion_px"],
-            "white_pustule_px": ai_res["bottom"]["white_pustule_px"],
-            "removed_speckles": ai_res["bottom"]["removed_speckles"],
-            "removed_shadows": ai_res["bottom"]["removed_shadows"],
-            "tta_applied": ai_res["bottom"]["tta_applied"],
-            "timing_ms": ai_res["bottom"]["timing_ms"],
-        },
+        "top_details": _build_surface_details(ai_res["top"]),
+        "bottom_details": _build_surface_details(ai_res["bottom"]),
     }
 
     record = {
@@ -741,12 +752,24 @@ def api_analyze_dual_surface(payload: Optional[AnalyzeDualPayload] = None) -> Di
     record["hst_info"] = get_hst_phase_info(hst)
     record["weather_radar"] = spike_info
     record["disease_cause"] = decision.get("disease_cause", {})
+    record["top_disease_key"] = ai_res.get("top_disease_key", "sehat")
+    record["top_disease_label"] = ai_res.get("top_disease_label", "Daun Sehat")
+    record["bottom_disease_key"] = ai_res.get("bottom_disease_key", "sehat")
+    record["bottom_disease_label"] = ai_res.get("bottom_disease_label", "Daun Sehat")
+    record["has_mixed_diseases"] = ai_res.get("has_mixed_diseases", False)
     return record
 
 
 def _ensure_record_disease_cause(rec: Dict[str, Any]) -> Dict[str, Any]:
     """Ensure older DB history records expose structured disease_cause for the 3 diseases."""
     pm = rec.get("pipeline_metrics") or {}
+    top_det = pm.get("top_details") or {}
+    bot_det = pm.get("bottom_details") or {}
+    rec.setdefault("top_disease_key", top_det.get("disease_key", ""))
+    rec.setdefault("top_disease_label", top_det.get("disease_label", ""))
+    rec.setdefault("bottom_disease_key", bot_det.get("disease_key", ""))
+    rec.setdefault("bottom_disease_label", bot_det.get("disease_label", ""))
+    rec.setdefault("has_mixed_diseases", bool(pm.get("has_mixed_diseases", False)))
     existing = pm.get("disease_cause")
     if isinstance(existing, dict) and existing.get("disease_key"):
         rec["disease_cause"] = existing
@@ -759,6 +782,8 @@ def _ensure_record_disease_cause(rec: Dict[str, Any]) -> Dict[str, Any]:
         humidity=float(rec.get("humidity") or 75.0),
         soil_moisture=float(rec.get("soil_moisture") or 60.0),
         post_rain_heat_spike=bool(rec.get("post_rain_heat_spike")),
+        top_disease_key=top_det.get("disease_key") if sev > 0.0 else "sehat",
+        bottom_disease_key=bot_det.get("disease_key") if sev > 0.0 else "sehat",
     )
     return rec
 

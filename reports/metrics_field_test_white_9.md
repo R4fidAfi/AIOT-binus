@@ -1,6 +1,6 @@
 ## Laporan Metrik Evaluasi Model (Data Uji Terpisah: field_test_white_9)
 - **Folder Uji:** `C:\Users\MyBook Hype AMD\Documents\AIOTbinus\dataset\field_test_white`
-- **Waktu Evaluasi:** `2026-12-13 14:56:09` | **Total Sampel:** `9` citra
+- **Waktu Evaluasi:** `2026-12-13 18:18:17` | **Total Sampel:** `9` citra
 
 ### 1. Metrik Klasifikasi 4 Kelas
 - **Overall Accuracy:** **100.00%**
@@ -27,6 +27,6 @@
 - **Healthy Specificity:** **100.00%** | **Healthy False Positive Rate (FPR):** **0.00%**
 
 ### 4. Diagnostik Operasional Pipeline
-- **Latensi Rata-rata:** `336.71 ms/citra` (P95: `503.64 ms`)
+- **Latensi Rata-rata:** `299.88 ms/citra` (P95: `516.56 ms`)
 - **Rata-rata Severity pada Daun Sehat:** `0.0%`
-- **Rata-rata Severity pada Daun Sakit:** `3.07%`
+- **Rata-rata Severity pada Daun Sakit:** `3.05%`

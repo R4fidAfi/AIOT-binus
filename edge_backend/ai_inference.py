@@ -270,11 +270,16 @@ class FiveStageVisionPipeline:
         green_yellow_mask = green_leaf_mask | yellow_chlorosis_mask
         gy_count = int(np.count_nonzero(green_yellow_mask))
 
-        is_isolated_casing_bg = is_isolated_light_stage or (black_bg_ratio > 0.35 and gy_count < 14500) or (neutral_casing_ratio > 0.50 and gy_count < 11000)
+        is_isolated_casing_bg = (
+            is_isolated_light_stage
+            or (black_bg_ratio > 0.35 and gy_count < 26000)
+            or (neutral_casing_ratio > 0.50 and gy_count < 11000)
+        )
         is_clean_backdrop = is_light_table_bg or (black_bg_ratio > 0.35) or (neutral_casing_ratio > 0.50 and gy_count < 11000)
+        gy_casing_limit = 26000 if (is_isolated_light_stage or black_bg_ratio > 0.35) else 14500
 
         # 3. Preserve attached fungal spots (dark necrotic & creamy Albugo rim lesions) on isolated casing stages
-        if is_isolated_casing_bg and 350 <= gy_count < 14500:
+        if is_isolated_casing_bg and 350 <= gy_count < gy_casing_limit:
             near_leaf_wide = (
                 cv2.dilate(
                     green_yellow_mask.astype(np.uint8) * 255,
@@ -332,6 +337,18 @@ class FiveStageVisionPipeline:
 
         raw_mask = plant_mask.astype(np.uint8) * 255
         roi_mask = self._filter_and_fill_leaf_contours(raw_mask, is_clean_backdrop)
+
+        # Recover tight U-shaped rim indentations where chalk-white Brontok spores break the outer leaf margin
+        if is_isolated_casing_bg and 350 <= int(np.count_nonzero(roi_mask)) < gy_casing_limit:
+            notch_closed = cv2.morphologyEx(
+                roi_mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
+            )
+            notch_cand = (notch_closed > 0) & (roi_mask == 0)
+            if np.any(notch_cand):
+                leaf_density = cv2.boxFilter((roi_mask > 0).astype(np.float32), -1, (11, 11), normalize=True)
+                keep_notch = notch_cand & (leaf_density >= 0.45) & ((b_chan >= 136) | (s_chan >= 24))
+                if np.any(keep_notch):
+                    roi_mask[keep_notch] = 255
 
         # Safe fallback: if nearly empty, check ONLY central non-neutral tissue (never blank white tissue!)
         if int(np.count_nonzero(roi_mask)) < 120:
@@ -413,13 +430,6 @@ class FiveStageVisionPipeline:
             inner_leaf_safe = roi_mask.copy()
 
         inside_leaf = inner_leaf_safe > 0
-        if total_leaf_px < 10000:
-            white_erode = cv2.erode(
-                roi_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)), iterations=1
-            )
-            inside_white = (white_erode > 0) if int(np.count_nonzero(white_erode)) >= 450 else inside_leaf
-        else:
-            inside_white = inside_leaf
         med_l = float(np.median(l_chan[inside_leaf]))
         med_a = float(np.median(a_chan[inside_leaf]))
         med_b = float(np.median(b_chan[inside_leaf]))
@@ -429,7 +439,7 @@ class FiveStageVisionPipeline:
         # Detect whether image is an isolated tabletop/casing leaf stage (white tissue, matte-black, or grey box)
         # so relative tabletop detectors NEVER misfire on multi-leaf sunlit outdoor pots.
         is_isolated_stage = False
-        if total_leaf_px < 19500 and bgr_norm is not None:
+        if total_leaf_px < 26000 and bgr_norm is not None:
             hsv_full = cv2.cvtColor(bgr_norm, cv2.COLOR_BGR2HSV)
             _, sf_c, vf_c = cv2.split(hsv_full)
             af_c = lab_norm[:, :, 1]
@@ -441,6 +451,14 @@ class FiveStageVisionPipeline:
             b_ratio = float(np.count_nonzero(dark_f)) / float(roi_mask.size)
             c_ratio = float(np.count_nonzero(bright_f | neut_f | dark_f)) / float(roi_mask.size)
             is_isolated_stage = (w_ratio > 0.62) or (b_ratio > 0.55) or (total_leaf_px < 10000 and c_ratio > 0.65)
+
+        if is_isolated_stage or total_leaf_px < 10000:
+            white_erode = cv2.erode(
+                roi_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)), iterations=1
+            )
+            inside_white = (white_erode > 0) if int(np.count_nonzero(white_erode)) >= 450 else inside_leaf
+        else:
+            inside_white = inside_leaf
 
         def _expand_brontok_hysteresis(
             seed_mask_bool: np.ndarray, min_seed_cc: int = 6, relax_dark_leaf: bool = False
@@ -456,10 +474,10 @@ class FiveStageVisionPipeline:
             if not np.any(valid_seeds):
                 return np.zeros_like(roi_mask, dtype=np.uint8)
 
-            halo_l_min = max(100.0 if relax_dark_leaf else 114.0, med_l + (15.0 if relax_dark_leaf else 17.0))
-            halo_s_max = max(36.0, min(124.0 if relax_dark_leaf else 122.0, med_s - 24.0))
-            halo_a_min = max(110.5 if relax_dark_leaf else 112.0, med_a + (1.5 if relax_dark_leaf else 1.8))
-            halo_b_max = max(165.0 if relax_dark_leaf else 160.0, med_b + (5.0 if relax_dark_leaf else 3.5))
+            halo_l_min = max(100.0 if relax_dark_leaf else 112.0, med_l + 15.0)
+            halo_s_max = max(36.0, min(122.0 if relax_dark_leaf else 118.0, med_s - 26.0))
+            halo_a_min = max(110.5 if relax_dark_leaf else 111.5, med_a + 0.5)
+            halo_b_max = max(165.0, med_b + 7.5)
 
             creamy_halo = (
                 white_zone
@@ -662,6 +680,8 @@ class FiveStageVisionPipeline:
                     if is_isolated_stage and cand_white_px >= 35 and cand_white_px >= max(cand_brown_px, cand_yellow_px) * 0.65:
                         pred_class_idx = 2
                     elif is_isolated_stage and float(probs[2]) >= 0.42 and cand_white_px >= 18:
+                        pred_class_idx = 2
+                    elif is_isolated_stage and side == "bottom" and strict_chalk_px >= 25 and float(probs[2]) >= 0.22:
                         pred_class_idx = 2
                     elif pred_class_idx == 0:
                         if cand_white_px >= max(cand_brown_px, cand_yellow_px) and cand_white_px > 0:
@@ -958,12 +978,25 @@ class FiveStageVisionPipeline:
         }
         return seg
 
+    @staticmethod
+    def _classify_surface_disease(surface_res: Dict[str, Any]) -> Tuple[str, str]:
+        """Return canonical (disease_key, short_label) for an individual leaf surface."""
+        sev = float(surface_res.get("severity_pct") or 0.0)
+        p_idx = int(surface_res.get("pred_class_idx") or 0)
+        if sev <= 0.0 or p_idx == 0:
+            return "sehat", "Daun Sehat"
+        if p_idx == 2:
+            return "brontok", "Karat Putih / Brontok (White Blister)"
+        if p_idx == 3:
+            return "bercak_coklat", "Bercak Coklat / Cercospora"
+        return "klorosis", "Klorosis / Daun Menguning"
+
     def analyze_dual_surface(
         self, top_abs_path: str, bottom_abs_path: str
     ) -> Dict[str, Any]:
         """
         Execute the 5-Stage Vision Pipeline on BOTH Top (Adaxial) and Bottom (Abaxial) images,
-        compute Dual-Surface Severity Fusion, and identify specific pathogen matching the 4 dataset classes.
+        compute Dual-Surface Severity Fusion, and identify both per-surface and combined pathogens.
         """
         t_start = time.perf_counter()
         res_top = self.process_single_surface(top_abs_path, side="top")
@@ -973,45 +1006,50 @@ class FiveStageVisionPipeline:
         sev_bottom = res_bottom["severity_pct"]
         sev_final = round(max(sev_top, sev_bottom), 2)
 
-        total_white = res_top["white_pustule_px"] + res_bottom["white_pustule_px"]
-        total_brown = res_top["brown_necrotic_px"] + res_bottom["brown_necrotic_px"]
-        total_yellow = res_top["yellow_chlorosis_px"] + res_bottom["yellow_chlorosis_px"]
+        top_key, top_short = self._classify_surface_disease(res_top)
+        bot_key, bot_short = self._classify_surface_disease(res_bottom)
+        res_top["disease_key"] = top_key
+        res_top["disease_label"] = top_short
+        res_bottom["disease_key"] = bot_key
+        res_bottom["disease_label"] = bot_short
 
-        if sev_final <= 0.0:
+        has_mixed_diseases = (
+            top_key != "sehat"
+            and bot_key != "sehat"
+            and top_key != bot_key
+        )
+
+        if sev_final <= 0.0 or (top_key == "sehat" and bot_key == "sehat"):
             pathogen = "Tidak Ada Penyakit (Daun Sehat)"
             asymmetry_note = (
                 "Bagian atas maupun bagian bawah daun sama-sama bersih, tidak ditemukan bercak kuning/coklat maupun bintil putih."
             )
-        elif (
-            (total_white > 0 and (res_bottom["white_pustule_px"] > 20 or total_white >= max(total_brown, total_yellow) * 0.45))
-            or res_top.get("pred_class_idx") == 2
-            or res_bottom.get("pred_class_idx") == 2
-        ):
-            pathogen = "Penyakit Karat Putih / Brontok (White Blister - Albugo)"
+        elif has_mixed_diseases:
+            pathogen = f"Infeksi Ganda: {top_short} (Atas) + {bot_short} (Bawah)"
             asymmetry_note = (
-                f"Terdeteksi bintil-bintil putih Karat Putih/Brontok ({sev_bottom:.1f}% bawah, {sev_top:.1f}% atas) "
-                "sesuai kelas penyakit White Blister Disease."
-            )
-        elif total_brown > total_yellow or (
-            total_brown == 0 and total_yellow == 0
-            and (res_top.get("pred_class_idx") == 3 or res_bottom.get("pred_class_idx") == 3)
-        ):
-            pathogen = "Penyakit Bercak Coklat / Busuk Daun (Brown Rust / Cercospora)"
-            asymmetry_note = (
-                f"Terdeteksi jaringan daun berubah coklat/nekrotik ({sev_final:.1f}%) "
-                "tanpa bintil putih — ciri penyakit Bercak Coklat / Karat Daun."
-            )
-        elif total_yellow == 0 and total_brown == 0 and (res_top.get("pred_class_idx") == 2 or res_bottom.get("pred_class_idx") == 2):
-            pathogen = "Penyakit Karat Putih / Brontok (White Blister - Albugo)"
-            asymmetry_note = (
-                f"Indikasi awal Karat Putih/Brontok terdeteksi model AI ({sev_bottom:.1f}% bawah, {sev_top:.1f}% atas)."
+                f"Terdeteksi infeksi berbeda pada kedua sisi daun: permukaan atas mengalami {top_short} ({sev_top:.1f}%), "
+                f"sedangkan bagian bawah mengalami {bot_short} ({sev_bottom:.1f}%)."
             )
         else:
-            pathogen = "Gejala Daun Menguning / Klorosis (Yellow Leaf Curl / Chlorosis)"
-            asymmetry_note = (
-                f"Terdeteksi perubahan warna kuning klorosis pada permukaan daun ({sev_final:.1f}%) "
-                "— gejala awal infeksi atau kurang nutrisi/air."
-            )
+            active_key = bot_key if bot_key != "sehat" else top_key
+            if active_key == "brontok":
+                pathogen = "Penyakit Karat Putih / Brontok (White Blister - Albugo)"
+                asymmetry_note = (
+                    f"Terdeteksi bintil-bintil putih Karat Putih/Brontok ({sev_bottom:.1f}% bawah, {sev_top:.1f}% atas) "
+                    "sesuai kelas penyakit White Blister Disease."
+                )
+            elif active_key == "bercak_coklat":
+                pathogen = "Penyakit Bercak Coklat / Busuk Daun (Brown Rust / Cercospora)"
+                asymmetry_note = (
+                    f"Terdeteksi jaringan daun berubah coklat/nekrotik (Atas: {sev_top:.1f}%, Bawah: {sev_bottom:.1f}%) "
+                    "— ciri penyakit Bercak Coklat / Cercospora."
+                )
+            else:
+                pathogen = "Gejala Daun Menguning / Klorosis (Yellow Leaf Curl / Chlorosis)"
+                asymmetry_note = (
+                    f"Terdeteksi perubahan warna kuning klorosis pada permukaan daun (Atas: {sev_top:.1f}%, Bawah: {sev_bottom:.1f}%) "
+                    "— gejala awal infeksi atau kurang nutrisi/air."
+                )
 
         total_latency_ms = round((time.perf_counter() - t_start) * 1000.0, 1)
 
@@ -1022,6 +1060,11 @@ class FiveStageVisionPipeline:
             "severity_bottom": sev_bottom,
             "severity_final": sev_final,
             "pathogen_detected": pathogen,
+            "top_disease_key": top_key,
+            "top_disease_label": top_short,
+            "bottom_disease_key": bot_key,
+            "bottom_disease_label": bot_short,
+            "has_mixed_diseases": has_mixed_diseases,
             "asymmetry_analysis": asymmetry_note,
             "latency_ms": total_latency_ms,
             "pipeline_summary": {

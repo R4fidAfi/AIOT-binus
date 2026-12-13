@@ -3,7 +3,7 @@ Multimodal Decision Support Engine for Edge-AIoT Kangkung System.
 Uses clear, familiar terminology ("Umur ... Hari") instead of technical abbreviations.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 def get_hst_phase_info(hst: int) -> Dict[str, Any]:
@@ -163,19 +163,76 @@ _DISEASE_CAUSE_PROFILES: Dict[str, Dict[str, str]] = {
 }
 
 
+def _build_single_cause_entry(
+    key: str,
+    soil_moisture: float,
+    post_rain_heat_spike: bool,
+    surface_label: Optional[str] = None,
+) -> Dict[str, Any]:
+    profile = _DISEASE_CAUSE_PROFILES[key]
+    soil_extra = ""
+    if key == "klorosis" and soil_moisture < 35.0:
+        soil_extra = f" Catatan sensor: Lembab Tanah rendah ({soil_moisture:.0f}%), memperkuat dugaan stres air/hara."
+    elif key == "brontok" and post_rain_heat_spike:
+        soil_extra = " Catatan sensor: Pola cuaca 'Habis Hujan Langsung Panas' terdeteksi dan memicu pelepasan spora Albugo."
+
+    return {
+        "surface_label": surface_label or "Daun",
+        "disease_key": profile["disease_key"],
+        "disease_name": profile["disease_name"],
+        "primary_agent": profile["primary_agent"],
+        "weather_trigger": profile["weather_trigger"] + soil_extra,
+        "field_factors": profile["field_factors"],
+    }
+
+
+def _extract_disease_keys(
+    pathogen_detected: str,
+    top_disease_key: Optional[str] = None,
+    bottom_disease_key: Optional[str] = None,
+) -> List[tuple]:
+    """Return ordered list of (key, surface_label) for the 3 detected disease classes."""
+    valid_keys = ("brontok", "klorosis", "bercak_coklat")
+    items: List[tuple] = []
+    if top_disease_key in valid_keys or bottom_disease_key in valid_keys:
+        if top_disease_key in valid_keys and bottom_disease_key in valid_keys:
+            if top_disease_key == bottom_disease_key:
+                items.append((top_disease_key, "Permukaan Atas & Bawah"))
+            else:
+                items.append((top_disease_key, "Permukaan Atas (Adaxial)"))
+                items.append((bottom_disease_key, "Permukaan Bawah (Abaxial)"))
+            return items
+        if top_disease_key in valid_keys:
+            items.append((top_disease_key, "Permukaan Atas (Adaxial)"))
+            return items
+        if bottom_disease_key in valid_keys:
+            items.append((bottom_disease_key, "Permukaan Bawah (Abaxial)"))
+            return items
+
+    p_low = (pathogen_detected or "").lower()
+    if any(k in p_low for k in ("bercak coklat", "busuk daun", "brown rust", "cercospora", "nekrosis")):
+        items.append(("bercak_coklat", "Daun"))
+    if any(k in p_low for k in ("karat putih", "brontok", "white blister", "albugo")):
+        items.append(("brontok", "Daun"))
+    if any(k in p_low for k in ("menguning", "klorosis", "yellow leaf", "chlorosis")):
+        items.append(("klorosis", "Daun"))
+    return items
+
+
 def get_disease_cause_info(
     pathogen_detected: str,
     temperature: float,
     humidity: float,
     soil_moisture: float,
     post_rain_heat_spike: bool = False,
+    top_disease_key: Optional[str] = None,
+    bottom_disease_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Provide agronomic etiology and extreme-weather trigger explanation
-    exclusively for the 3 detected kangkung disease classes.
+    exclusively for the 3 detected kangkung disease classes (supports mixed top vs bottom infections).
     Returns a clean non-disease status for Healthy leaves.
     """
-    p_low = (pathogen_detected or "").lower()
     sensor_notes = [
         f"Suhu {temperature:.1f} C",
         f"RH Udara {humidity:.0f}%",
@@ -184,14 +241,10 @@ def get_disease_cause_info(
     if post_rain_heat_spike:
         sensor_notes.append("Pemicu aktif: lonjakan panas pasca-hujan/lembap tinggi")
 
-    if any(k in p_low for k in ("karat putih", "brontok", "white blister", "albugo")):
-        key = "brontok"
-    elif any(k in p_low for k in ("bercak coklat", "busuk daun", "brown rust", "cercospora", "nekrosis")):
-        key = "bercak_coklat"
-    elif any(k in p_low for k in ("menguning", "klorosis", "yellow", "chlorosis")):
-        key = "klorosis"
-    else:
+    key_pairs = _extract_disease_keys(pathogen_detected, top_disease_key, bottom_disease_key)
+    if not key_pairs:
         return {
+            "is_mixed": False,
             "disease_key": "sehat",
             "disease_name": "Tidak Ada Penyakit (Daun Sehat)",
             "primary_agent": "Tidak ada patogen terdeteksi pada permukaan atas maupun bawah daun.",
@@ -202,30 +255,50 @@ def get_disease_cause_info(
             ),
             "field_factors": "Penjelasan penyebab penyakit hanya ditampilkan apabila terdeteksi salah satu dari 3 penyakit target.",
             "sensor_context": " | ".join(sensor_notes),
+            "causes": [],
             "summary": (
                 "Daun terdeteksi sehat (0% kerusakan). Penjelasan penyebab penyakit hanya berlaku untuk "
                 "3 kelas penyakit (Karat Putih/Brontok, Daun Menguning/Klorosis, atau Bercak Coklat/Nekrosis)."
             ),
         }
 
-    profile = _DISEASE_CAUSE_PROFILES[key]
-    soil_extra = ""
-    if key == "klorosis" and soil_moisture < 35.0:
-        soil_extra = f" Catatan sensor: Lembab Tanah rendah ({soil_moisture:.0f}%), memperkuat dugaan stres air/hara."
-    elif key == "brontok" and post_rain_heat_spike:
-        soil_extra = " Catatan sensor: Pola cuaca 'Habis Hujan Langsung Panas' terdeteksi dan memicu pelepasan spora Albugo."
+    causes_list = [
+        _build_single_cause_entry(k, soil_moisture, post_rain_heat_spike, surface_label=lbl)
+        for k, lbl in key_pairs
+    ]
+    sensor_str = " | ".join(sensor_notes)
 
+    if len(causes_list) == 1:
+        c0 = causes_list[0]
+        return {
+            "is_mixed": False,
+            "disease_key": c0["disease_key"],
+            "disease_name": c0["disease_name"],
+            "primary_agent": c0["primary_agent"],
+            "weather_trigger": c0["weather_trigger"],
+            "field_factors": c0["field_factors"],
+            "sensor_context": sensor_str,
+            "causes": causes_list,
+            "summary": (
+                f"Penyebab Utama: {c0['primary_agent']} "
+                f"Pemicu Cuaca Ekstrem: {c0['weather_trigger']}"
+            ),
+        }
+
+    combined_names = " + ".join(f"{c['surface_label']}: {c['disease_name']}" for c in causes_list)
+    combined_agents = " | ".join(f"[{c['surface_label']}] {c['primary_agent']}" for c in causes_list)
+    combined_triggers = " | ".join(f"[{c['surface_label']}] {c['weather_trigger']}" for c in causes_list)
+    combined_factors = " | ".join(f"[{c['surface_label']}] {c['field_factors']}" for c in causes_list)
     return {
-        "disease_key": profile["disease_key"],
-        "disease_name": profile["disease_name"],
-        "primary_agent": profile["primary_agent"],
-        "weather_trigger": profile["weather_trigger"] + soil_extra,
-        "field_factors": profile["field_factors"],
-        "sensor_context": " | ".join(sensor_notes),
-        "summary": (
-            f"Penyebab Utama: {profile['primary_agent']} "
-            f"Pemicu Cuaca Ekstrem: {profile['weather_trigger']}{soil_extra}"
-        ),
+        "is_mixed": True,
+        "disease_key": "campuran",
+        "disease_name": combined_names,
+        "primary_agent": combined_agents,
+        "weather_trigger": combined_triggers,
+        "field_factors": combined_factors,
+        "sensor_context": sensor_str,
+        "causes": causes_list,
+        "summary": f"Infeksi Ganda Atas & Bawah -> {combined_agents} Pemicu: {combined_triggers}",
     }
 
 
@@ -410,6 +483,8 @@ def evaluate_multimodal_decision(
     humidity: float,
     soil_moisture: float,
     post_rain_heat_spike: bool,
+    top_disease_key: Optional[str] = None,
+    bottom_disease_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Execute the 7-Condition Multimodal Decision Matrix combining:
@@ -445,5 +520,7 @@ def evaluate_multimodal_decision(
         humidity=humidity,
         soil_moisture=soil_moisture,
         post_rain_heat_spike=post_rain_heat_spike,
+        top_disease_key=top_disease_key if severity_final > 0.0 else "sehat",
+        bottom_disease_key=bottom_disease_key if severity_final > 0.0 else "sehat",
     )
     return result

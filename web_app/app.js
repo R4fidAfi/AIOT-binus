@@ -1129,33 +1129,76 @@ function resolveDiseaseCauseInfo(rec) {
   }
   const sevFinal = Number((rec && rec.severity_final) || 0);
   if (sevFinal <= 0) {
-    return { disease_key: 'sehat' };
+    return { disease_key: 'sehat', causes: [] };
   }
+  const causes = [];
   const pLow = String((rec && rec.pathogen_detected) || '').toLowerCase();
-  if (pLow.includes('karat putih') || pLow.includes('brontok') || pLow.includes('white blister') || pLow.includes('albugo')) {
-    return { ...FALLBACK_DISEASE_CAUSES.brontok };
-  }
   if (pLow.includes('bercak coklat') || pLow.includes('busuk daun') || pLow.includes('brown rust') || pLow.includes('cercospora') || pLow.includes('nekrosis')) {
-    return { ...FALLBACK_DISEASE_CAUSES.bercak_coklat };
+    causes.push({ ...FALLBACK_DISEASE_CAUSES.bercak_coklat, surface_label: 'Daun' });
   }
-  if (pLow.includes('menguning') || pLow.includes('klorosis') || pLow.includes('yellow') || pLow.includes('chlorosis')) {
-    return { ...FALLBACK_DISEASE_CAUSES.klorosis };
+  if (pLow.includes('karat putih') || pLow.includes('brontok') || pLow.includes('white blister') || pLow.includes('albugo')) {
+    causes.push({ ...FALLBACK_DISEASE_CAUSES.brontok, surface_label: 'Daun' });
   }
-  return { disease_key: 'sehat' };
+  if (pLow.includes('menguning') || pLow.includes('klorosis') || pLow.includes('yellow leaf') || pLow.includes('chlorosis')) {
+    causes.push({ ...FALLBACK_DISEASE_CAUSES.klorosis, surface_label: 'Daun' });
+  }
+  if (causes.length === 1) return { ...causes[0], causes };
+  if (causes.length > 1) return { is_mixed: true, disease_key: 'campuran', causes };
+  return { disease_key: 'sehat', causes: [] };
+}
+
+function renderSingleCauseFields(c, showHeader = false) {
+  const header = showHeader
+    ? `<div class="font-bold text-amber-900 mb-0.5">${escapeSafeText(c.surface_label || 'Daun')}: ${escapeSafeText(c.disease_name || '')}</div>`
+    : '';
+  return `
+    ${header}
+    <div><strong>Agen/Patogen:</strong> ${escapeSafeText(c.primary_agent || '')}</div>
+    <div><strong>Pemicu Cuaca Ekstrem:</strong> ${escapeSafeText(c.weather_trigger || '')}</div>
+    <div><strong>Faktor Lapangan:</strong> ${escapeSafeText(c.field_factors || '')}</div>
+  `;
 }
 
 function buildDiseaseCauseHtml(cause) {
   if (!cause || cause.disease_key === 'sehat') return '';
-  const agent = escapeSafeText(cause.primary_agent || '');
-  const trigger = escapeSafeText(cause.weather_trigger || '');
-  const factors = escapeSafeText(cause.field_factors || '');
-  const sensorCtx = cause.sensor_context ? `<div class="text-[11px] text-amber-900/90 font-mono-num pt-0.5">Sensor Kebun: ${escapeSafeText(cause.sensor_context)}</div>` : '';
-  return `
-    <div><strong>Agen/Patogen:</strong> ${agent}</div>
-    <div><strong>Pemicu Cuaca Ekstrem:</strong> ${trigger}</div>
-    <div><strong>Faktor Lapangan:</strong> ${factors}</div>
-    ${sensorCtx}
-  `;
+  const sensorCtx = cause.sensor_context ? `<div class="text-[11px] text-amber-900/90 font-mono-num pt-1">Sensor Kebun: ${escapeSafeText(cause.sensor_context)}</div>` : '';
+  if (Array.isArray(cause.causes) && cause.causes.length > 1) {
+    const blocks = cause.causes.map((c) => `
+      <div class="p-2 rounded bg-white/80 border border-amber-200/80 space-y-0.5">
+        ${renderSingleCauseFields(c, true)}
+      </div>
+    `).join('');
+    return `<div class="space-y-1.5">${blocks}${sensorCtx}</div>`;
+  }
+  const single = (Array.isArray(cause.causes) && cause.causes.length === 1) ? cause.causes[0] : cause;
+  return `${renderSingleCauseFields(single, false)}${sensorCtx}`;
+}
+
+function resolveSurfaceDiseaseKey(det, explicitKey) {
+  if (explicitKey && explicitKey !== 'sehat') return explicitKey;
+  if (det && det.disease_key && det.disease_key !== 'sehat') return det.disease_key;
+  const idx = Number((det && det.pred_class_idx) || 0);
+  if (idx === 2 || Number((det && det.white_pustule_px) || 0) > 15) return 'brontok';
+  if (idx === 3 || Number((det && det.brown_necrotic_px) || 0) > 15) return 'bercak_coklat';
+  if (idx === 1 || Number((det && det.yellow_chlorosis_px) || 0) > 15) return 'klorosis';
+  return '';
+}
+
+function formatSurfaceRowHtml(sevNum, sideName, cleanMsg, det, explicitKey) {
+  if (sevNum <= 0.0) {
+    return `<strong class="font-mono-num text-emerald-800">0% rusak</strong> — ${escapeSafeText(cleanMsg)}`;
+  }
+  const key = resolveSurfaceDiseaseKey(det, explicitKey);
+  if (key === 'brontok') {
+    return `<strong class="font-mono-num text-red-700">${sevNum.toFixed(1)}% rusak</strong> — Terindikasi Karat Putih / Brontok (bintil putih Albugo) pada ${sideName}.`;
+  }
+  if (key === 'bercak_coklat') {
+    return `<strong class="font-mono-num text-amber-800">${sevNum.toFixed(1)}% rusak</strong> — Terindikasi Bercak Coklat / Cercospora (nekrosis) pada ${sideName}.`;
+  }
+  if (key === 'klorosis') {
+    return `<strong class="font-mono-num text-amber-700">${sevNum.toFixed(1)}% rusak</strong> — Terindikasi Klorosis / Daun Menguning pada ${sideName}.`;
+  }
+  return `<strong class="font-mono-num text-amber-800">${sevNum.toFixed(1)}% rusak</strong> — Ditemukan bercak kerusakan pada ${sideName}.`;
 }
 
 function renderDecisionResult(res) {
@@ -1183,26 +1226,27 @@ function renderDecisionResult(res) {
   document.getElementById('resSeverityCategory').textContent = res.severity_category || '';
 
   // 1. Isi Tabel Penjelasan Hasil Pemeriksaan dengan Bahasa Mudah Dipahami
-  const rowTop = document.getElementById('tableRowTopLeaf');
-  if (sevTopNum <= 0.0) {
-    rowTop.innerHTML = `<strong class="font-mono-num text-emerald-800">0% rusak</strong> — Permukaan atas daun hijau sehat, tidak ditemukan bercak.`;
-  } else {
-    rowTop.innerHTML = `<strong class="font-mono-num text-amber-800">${sevTopNum.toFixed(1)}% rusak</strong> — Ditemukan bercak kuning/coklat pada permukaan atas daun.`;
-  }
-
-  const rowBot = document.getElementById('tableRowBottomLeaf');
   const pm = res.pipeline_metrics || {};
   const topDet = pm.top_details || {};
   const botDet = pm.bottom_details || {};
-  const hasWhitePustules = Number(botDet.white_pustule_px || 0) > 15;
 
-  if (sevBotNum <= 0.0) {
-    rowBot.innerHTML = `<strong class="font-mono-num text-emerald-800">0% rusak</strong> — Bagian bawah daun bersih, tidak ditemukan bintil putih.`;
-  } else if (hasWhitePustules) {
-    rowBot.innerHTML = `<strong class="font-mono-num text-red-700">${sevBotNum.toFixed(1)}% rusak</strong> — Ditemukan bintil-bintil putih (jamur Brontok) di balik daun.`;
-  } else {
-    rowBot.innerHTML = `<strong class="font-mono-num text-amber-800">${sevBotNum.toFixed(1)}% rusak</strong> — Ditemukan bercak kerusakan pada bagian bawah daun.`;
-  }
+  const rowTop = document.getElementById('tableRowTopLeaf');
+  rowTop.innerHTML = formatSurfaceRowHtml(
+    sevTopNum,
+    'permukaan atas daun',
+    'Permukaan atas daun hijau sehat, tidak ditemukan bercak.',
+    topDet,
+    res.top_disease_key
+  );
+
+  const rowBot = document.getElementById('tableRowBottomLeaf');
+  rowBot.innerHTML = formatSurfaceRowHtml(
+    sevBotNum,
+    'bagian bawah daun',
+    'Bagian bawah daun bersih, tidak ditemukan bintil putih.',
+    botDet,
+    res.bottom_disease_key
+  );
 
   const rowPathogen = document.getElementById('tableRowPathogen');
   rowPathogen.textContent = `${res.pathogen_detected || 'Tidak Ada Penyakit'} (${res.severity_category || 'Sehat'})`;
