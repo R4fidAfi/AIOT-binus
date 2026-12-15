@@ -365,6 +365,47 @@ class FiveStageVisionPipeline:
         roi_bgr = cv2.bitwise_and(bgr_norm, bgr_norm, mask=roi_mask)
         return roi_bgr, roi_mask
 
+    @staticmethod
+    def _has_distinct_brown_spots(
+        lesion_mask: np.ndarray,
+        inside_leaf: np.ndarray,
+        h_chan: np.ndarray,
+        s_chan: np.ndarray,
+        v_chan: np.ndarray,
+        l_chan: np.ndarray,
+        a_chan: np.ndarray,
+        red_ratio: np.ndarray,
+        med_h: float,
+        med_l: float,
+    ) -> Tuple[bool, int]:
+        """Detect compact true-brown spots even over dominating yellow chlorosis."""
+        strict_brown_seed = (
+            inside_leaf
+            & (lesion_mask > 0)
+            & (
+                (
+                    (a_chan >= 132)
+                    & (s_chan >= 95)
+                    & (l_chan <= 155)
+                    & ((h_chan <= 15) | ((h_chan <= 18) & (red_ratio >= 0.32)))
+                )
+                | ((v_chan < 72) & (a_chan >= 126) & (h_chan <= 19) & (red_ratio >= 0.25))
+            )
+        )
+        sb_u8 = strict_brown_seed.astype(np.uint8) * 255
+        sb_n, _, sb_stats, _ = cv2.connectedComponentsWithStats(sb_u8, connectivity=8)
+        sb_areas = [
+            int(sb_stats[i, cv2.CC_STAT_AREA])
+            for i in range(1, sb_n)
+            if int(sb_stats[i, cv2.CC_STAT_AREA]) >= 8
+        ]
+        sb_total = sum(sb_areas)
+        sb_max_cc = max(sb_areas) if sb_areas else 0
+        is_dim_golden_blade = (med_h < 30.0) and (med_l < 100.0)
+        sb_total_thr = 140 if is_dim_golden_blade else 55
+        sb_cc_thr = 45 if is_dim_golden_blade else 24
+        return (sb_total >= sb_total_thr) and (sb_max_cc >= sb_cc_thr), sb_total
+
     def stage3_and_4_dual_check_segmentation(
         self,
         roi_bgr: np.ndarray,
@@ -696,6 +737,19 @@ class FiveStageVisionPipeline:
 
         clean_lesion_px = int(np.count_nonzero(candidate_lesion_mask))
         clean_ratio = float(clean_lesion_px) / float(total_leaf_px)
+        cand_red_ratio = (a_chan - 128.0) / np.maximum(1.0, b_chan - 128.0)
+        cand_distinct_brown, cand_sb_total = self._has_distinct_brown_spots(
+            candidate_lesion_mask,
+            inside_leaf,
+            h_chan,
+            s_chan,
+            v_chan,
+            l_chan,
+            a_chan,
+            cand_red_ratio,
+            med_h,
+            med_l,
+        )
 
         # --- LAPIS 3A: MobileNetV2 ONNX Deep Learning Classification ---
         probs = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
@@ -750,6 +804,11 @@ class FiveStageVisionPipeline:
                     or (p_healthy >= 0.75 and float(probs[2]) >= 0.15 and cand_white_px >= 25)
                     or (p_healthy >= 0.75 and (strict_chalk_px >= 40 or (cand_white_px >= 140 and clean_ratio >= 0.020)))
                 )
+                has_brown_spot = (
+                    (is_isolated_stage or is_uniform_closeup)
+                    and cand_distinct_brown
+                    and (p_healthy < 0.85 or cand_sb_total >= 110)
+                )
                 closeup_chrom_override = (
                     is_uniform_closeup
                     and (
@@ -759,11 +818,11 @@ class FiveStageVisionPipeline:
                 )
                 color_override = (
                     has_white_spot
+                    or has_brown_spot
                     or closeup_chrom_override
                     or (p_healthy < 0.88 and clean_ratio >= 0.020)
                     or (
-                        p_healthy >= 0.88
-                        and is_isolated_stage
+                        is_isolated_stage
                         and raw_leaf_px < 20000
                         and clean_ratio >= 0.014
                         and clean_lesion_px >= 90
@@ -779,6 +838,8 @@ class FiveStageVisionPipeline:
                         pred_class_idx = 2
                     elif is_isolated_stage and side == "bottom" and strict_chalk_px >= 25 and float(probs[2]) >= 0.22 and cand_white_px >= int(cand_yellow_px * 0.15):
                         pred_class_idx = 2
+                    elif has_brown_spot and cand_white_px <= max(35, int(cand_brown_px * 0.85)):
+                        pred_class_idx = 3
                     elif pred_class_idx == 0:
                         if cand_white_px >= max(cand_brown_px, cand_yellow_px) and cand_white_px > 0:
                             pred_class_idx = 2
@@ -929,33 +990,18 @@ class FiveStageVisionPipeline:
                     & (b_chan <= med_b - 5.0)
                     & ((h_chan <= 33) | (h_chan >= 155) | (a_chan >= 125))
                 ))
-                # Detect compact true-brown spots even when appearing over dominating yellow chlorosis
-                strict_brown_seed = (
-                    inside_leaf
-                    & (valid_lesion_mask > 0)
-                    & (
-                        (
-                            (a_chan >= 132)
-                            & (s_chan >= 95)
-                            & (l_chan <= 155)
-                            & ((h_chan <= 15) | ((h_chan <= 18) & (red_ratio >= 0.32)))
-                        )
-                        | ((v_chan < 72) & (a_chan >= 126) & (h_chan <= 19) & (red_ratio >= 0.25))
-                    )
+                has_distinct_brown_spots, _ = self._has_distinct_brown_spots(
+                    valid_lesion_mask,
+                    inside_leaf,
+                    h_chan,
+                    s_chan,
+                    v_chan,
+                    l_chan,
+                    a_chan,
+                    red_ratio,
+                    med_h,
+                    med_l,
                 )
-                sb_u8 = strict_brown_seed.astype(np.uint8) * 255
-                sb_n, _, sb_stats, _ = cv2.connectedComponentsWithStats(sb_u8, connectivity=8)
-                sb_areas = [
-                    int(sb_stats[i, cv2.CC_STAT_AREA])
-                    for i in range(1, sb_n)
-                    if int(sb_stats[i, cv2.CC_STAT_AREA]) >= 8
-                ]
-                sb_total = sum(sb_areas)
-                sb_max_cc = max(sb_areas) if sb_areas else 0
-                is_dim_golden_blade = (med_h < 30.0) and (med_l < 100.0)
-                sb_total_thr = 140 if is_dim_golden_blade else 55
-                sb_cc_thr = 45 if is_dim_golden_blade else 24
-                has_distinct_brown_spots = (sb_total >= sb_total_thr) and (sb_max_cc >= sb_cc_thr)
 
                 if pred_class_idx == 2 and white_pustule_px <= max(16, int(yellow_chlorosis_px * 0.08)):
                     brown_ratio_min = 0.10 if (med_h >= 32.0 and med_a <= 120.0) else 0.14

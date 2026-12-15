@@ -323,6 +323,421 @@ def get_disease_cause_info(
     }
 
 
+def _resolve_primary_disease_key(
+    pathogen_detected: str,
+    top_disease_key: Optional[str] = None,
+    bottom_disease_key: Optional[str] = None,
+) -> str:
+    """Resolve canonical disease bucket ('brontok', 'klorosis', 'bercak_coklat', 'campuran', or 'umum')."""
+    key_pairs = _extract_disease_keys(pathogen_detected, top_disease_key, bottom_disease_key)
+    if len(key_pairs) > 1:
+        return "campuran"
+    if len(key_pairs) == 1:
+        return key_pairs[0][0]
+    return "umum"
+
+
+def _build_sensor_risk_clauses(
+    temperature: float,
+    humidity: float,
+    soil_moisture: float,
+    post_rain_heat_spike: bool,
+    topsoil_dry: bool,
+) -> tuple:
+    """Build concise, sensor-backed weather and soil clauses for decision reasoning."""
+    if post_rain_heat_spike:
+        weather_clause = (
+            f" disertai kondisi sensor lembap-panas ekstrem (suhu {temperature:.1f}°C, RH {humidity:.0f}%)"
+        )
+    elif humidity >= 80.0:
+        weather_clause = f" disertai kelembapan udara tinggi ({humidity:.0f}%)"
+    else:
+        weather_clause = f" pada mikroklimat suhu {temperature:.1f}°C dan RH {humidity:.0f}%"
+
+    if topsoil_dry:
+        soil_clause = f" dan diperkuat sensor tanah lapisan atas kering ({soil_moisture:.0f}%)"
+    elif soil_moisture >= 80.0:
+        soil_clause = f" dan tanah terpantau sangat jenuh/basah ({soil_moisture:.0f}%)"
+    else:
+        soil_clause = f" pada kondisi lembab tanah {soil_moisture:.0f}%"
+
+    return weather_clause, soil_clause
+
+
+def _build_disease_specific_decision(
+    stage_mode: str,
+    disease_key: str,
+    severity_top: float,
+    severity_bottom: float,
+    severity_final: float,
+    pathogen_detected: str,
+    hst: int,
+    sev_cat: str,
+    water_note: str,
+    weather_clause: str,
+    soil_clause: str,
+) -> Dict[str, Any]:
+    """Generate disease-tailored decision reasoning, title, steps, and economic impact."""
+    sev_detail = f"Atas: {severity_top:.1f}%, Bawah: {severity_bottom:.1f}%, Total: {severity_final:.1f}%"
+
+    if stage_mode == "young_early":
+        specs = {
+            "brontok": {
+                "title": "GEJALA AWAL KARAT PUTIH (BRONTOK) — RAWAT TERARAH BAWAH DAUN",
+                "rec": (
+                    f"Terdeteksi bintil spora putih Albugo ringan ({sev_detail}) pada tanaman Umur {hst} Hari"
+                    f"{weather_clause}. Pustula di balik daun mudah pecah dan menulari daun muda lewat percikan air "
+                    "maupun embusan angin bila dibiarkan, sehingga daun berbintil harus dipetik ke wadah tertutup."
+                ),
+                "steps": [
+                    "Petik hati-hati daun yang berbintil putih kapur dan buang ke wadah tertutup (jangan digoyang di atas bedeng).",
+                    "Semprotkan fungisida/agen hayati secara terarah terutama ke permukaan bawah daun rumpun bergejala.",
+                    "Hentikan penyiraman kanopi pada sore atau malam hari agar zoospora Albugo tidak berkecambah.",
+                    water_note,
+                ],
+                "impact": "Memutus pelepasan spora Albugo sejak dini untuk melindungi petak muda.",
+            },
+            "klorosis": {
+                "title": "GEJALA AWAL KLOROSIS (MENGUNING) — KOREKSI NUTRISI & AKAR",
+                "rec": (
+                    f"Terdeteksi penguningan daun ringan ({sev_detail}) pada Umur {hst} Hari tanpa bintil spora putih "
+                    f"maupun bercak nekrosis coklat{soil_clause}. Gejala ini mengarah pada gangguan klorofil akibat "
+                    "kekurangan Nitrogen/Zat Besi atau stres akar awal, sehingga penanganannya perbaikan hara dan air, "
+                    "bukan penyemprotan pestisida."
+                ),
+                "steps": [
+                    "Periksa kecukupan pupuk Nitrogen/pupuk daun ringan sesuai fase bibit/remaja secara merata.",
+                    "Pastikan kelembapan tanah lapisan atas (3–5 cm) stabil—tidak kekeringan maupun tergenang.",
+                    "Belum perlu menyemprot fungisida/pestisida kimia karena belum ditemukan spora patogen; pantau ulang 2–3 hari.",
+                    water_note,
+                ],
+                "impact": "Memulihkan hijau daun sejak dini & menghemat biaya pestisida yang tidak perlu.",
+            },
+            "bercak_coklat": {
+                "title": "GEJALA AWAL BERCAK COKLAT (CERCOSPORA) — CEGAH PERCIKAN TANAH",
+                "rec": (
+                    f"Terdeteksi bercak nekrotik coklat awal ({sev_detail}) pada tanaman Umur {hst} Hari"
+                    f"{weather_clause}. Cendawan Cercospora/Rhizoctonia mulai merusak jaringan daun dan sporanya mudah "
+                    "terlontar dari tanah atau sisa daun melalui percikan air, sehingga sanitasi dan proteksi dini diperlukan."
+                ),
+                "steps": [
+                    "Pangkas daun yang mulai berbercak coklat dan bersihkan serasah daun rontok di sekitar pangkal batang.",
+                    "Siram perlahan tepat di pangkal akar; hindari semprotan air keras ke tanah agar spora tidak memercik (rain splash).",
+                    "Aplikasikan fungisida hayati/protektif secara terarah pada rumpun yang bergejala.",
+                    water_note,
+                ],
+                "impact": "Menghentikan perluasan bercak nekrotik sebelum merusak pucuk sehat.",
+            },
+            "campuran": {
+                "title": "GEJALA AWAL INFEKSI GANDA (BRONTOK + BERCAK COKLAT) — SANITASI TERPADU",
+                "rec": (
+                    f"Terdeteksi gejala awal dua patogen sekaligus ({pathogen_detected}) sebesar {severity_final:.1f}% "
+                    f"({sev_detail}) pada Umur {hst} Hari{weather_clause}. Kombinasi bintil putih bawah daun dan bercak "
+                    "coklat memerlukan pemangkasan daun sakit sekaligus pengendalian kelembapan daun dan percikan tanah."
+                ),
+                "steps": [
+                    "Petik dan musnahkan seluruh helai daun yang berbintil putih maupun berbercak coklat di luar bedeng.",
+                    "Berikan perawatan fungisida/agen hayati merata pada bagian bawah dan atas daun sekitar titik infeksi.",
+                    "Hentikan penyiraman dari atas kanopi di sore hari serta kurangi percikan air tanah.",
+                    water_note,
+                ],
+                "impact": "Mengendalikan ko-infeksi Albugo dan Cercospora sebelum memasuki fase menyebar cepat.",
+            },
+        }
+        chosen = specs.get(disease_key) or {
+            "title": f"GEJALA AWAL TERDETEKSI ({pathogen_detected}) — RAWAT TERARAH",
+            "rec": (
+                f"Terdeteksi gejala awal {pathogen_detected} dengan kerusakan ringan ({sev_detail}) pada Umur {hst} Hari"
+                f"{weather_clause}. Pangkas daun bergejala dan lakukan pengendalian terarah agar tidak meluas."
+            ),
+            "steps": [
+                "Petik dan buang jauh dari kebun helai daun yang mulai menunjukkan gejala awal.",
+                "Lakukan perawatan terarah sesuai patogen pada area tanaman yang bergejala.",
+                "Jaga sirkulasi udara kebun dan hindari pembasahan daun di malam hari.",
+                water_note,
+            ],
+            "impact": "Penanganan cepat melindungi mayoritas rumpun muda lainnya.",
+        }
+        return {
+            "decision_code": "GEJALA AWAL",
+            "decision_title": chosen["title"],
+            "decision_level": "WARNING_EARLY",
+            "severity_category": sev_cat,
+            "recommendation": chosen["rec"],
+            "action_steps": chosen["steps"],
+            "economic_impact": chosen["impact"],
+        }
+
+    if stage_mode == "young_spread":
+        specs = {
+            "brontok": {
+                "title": "PENYEBARAN BRONTOK AKTIF PADA TANAMAN MUDA — CABUT RUMPUN BERGEJALA!",
+                "rec": (
+                    f"Serangan Karat Putih/Brontok (Albugo) telah mencapai {severity_final:.1f}% ({sev_detail}) pada Umur {hst} Hari"
+                    f"{weather_clause}. Pada tingkat keparahan >5% di fase muda, banyak pustula putih sudah siap pecah dan "
+                    "melepaskan spora melalui angin/air ke seluruh petak, sehingga pencabutan rumpun parah (roguing) wajib segera dilakukan."
+                ),
+                "steps": [
+                    "Segera cabut rumpun yang berbintil putih parah ke wadah tertutup dan musnahkan di luar kebun.",
+                    "Lindungi rumpun sehat di radius sekitarnya dengan agen hayati/fungisida terarah pada bawah daun.",
+                    "Perbaiki sirkulasi udara kanopi serta hentikan penyiraman sore/malam hari.",
+                    water_note,
+                ],
+                "impact": "Mencegah wabah spora Albugo menyebar ke seluruh bedeng tanaman muda.",
+            },
+            "klorosis": {
+                "title": "KLOROSIS MELUAS PADA TANAMAN MUDA — KOREKSI HARA, DRAINASE & SELEKSI",
+                "rec": (
+                    f"Luas penguningan daun (Klorosis) mencapai {severity_final:.1f}% ({sev_detail}) pada Umur {hst} Hari"
+                    f"{soil_clause}. Karena tidak ditemukan pustula spora putih maupun nekrosis coklat, peluasan warna kuning "
+                    "lebih mengarah pada defisiensi Nitrogen/Zat Besi berat atau gangguan akar (tergenang/kekeringan), "
+                    "kecuali pada rumpun yang kerdil/keriting kaku (indikasi virus)."
+                ),
+                "steps": [
+                    "Evaluasi drainase bedeng dan kadar air akar 3–5 cm (kuras bila menggenang, atau siram bila tanah kering <35%).",
+                    "Berikan pemupukan susulan Nitrogen/hara mikro seimbang untuk mendorong tunas daun baru yang hijau.",
+                    "Cabut secara selektif HANYA rumpun yang tampak kerdil berat/daun mengeriting tidak pulih.",
+                    water_note,
+                ],
+                "impact": "Memulihkan petak muda secara agronomis tanpa pencabutan massal atau semprot kimia keliru.",
+            },
+            "bercak_coklat": {
+                "title": "BERCAK COKLAT MELUAS (CERCOSPORA) — PANGKAS BERAT & ISOLASI AREA!",
+                "rec": (
+                    f"Kerusakan Bercak Coklat / Cercospora telah mencapai {severity_final:.1f}% ({sev_detail}) pada Umur {hst} Hari"
+                    f"{weather_clause}. Cendawan nekrotrofik dapat menjalar ke tangkai serta merontokkan daun muda apabila "
+                    "serasah terinfeksi dibiarkan di tanah yang lembap, sehingga rumpun berbercak berat harus diisolasi."
+                ),
+                "steps": [
+                    "Cabut atau pangkas berat rumpun yang membusuk/berbercak coklat parah dan buang jauh dari lahan.",
+                    "Bersihkan seluruh sisa daun gugur di atas tanah agar tidak menjadi sumber spora Cercospora.",
+                    "Semprotkan fungisida protektif/hayati pada rumpun sehat sekitar dan pastikan bedeng tidak tergenang.",
+                    water_note,
+                ],
+                "impact": "Memutus sumber inokulum tanah sehingga tanaman muda di sekitarnya tetap tumbuh sehat.",
+            },
+            "campuran": {
+                "title": "INFEKSI GANDA MELUAS (BRONTOK + BERCAK COKLAT) — ISOLASI SEGERA!",
+                "rec": (
+                    f"Serangan gabungan Albugo dan Cercospora telah mencapai {severity_final:.1f}% ({sev_detail}) pada Umur {hst} Hari"
+                    f"{weather_clause}. Tekanan dua patogen bersamaan mempercepat kerusakan daun dan batang muda, sehingga "
+                    "rumpun sakit parah perlu segera diisolasi sebelum menulari satu bedengan."
+                ),
+                "steps": [
+                    "Cabut rumpun yang terserang berat (berbintil putih maupun berbercak coklat) dan musnahkan di luar kebun.",
+                    "Berikan perlindungan fungisida/agen hayati merata (bawah & atas daun) pada tanaman sehat di sekitarnya.",
+                    "Pastikan drainase lancar dan siram hanya di area pangkal akar.",
+                    water_note,
+                ],
+                "impact": "Menyelamatkan petak sehat dari kegagalan panen dini akibat infeksi ganda.",
+            },
+        }
+        chosen = specs.get(disease_key) or {
+            "title": f"PENYAKIT MENYEBAR ({pathogen_detected}) — ISOLASI RUMPUN SAKIT!",
+            "rec": (
+                f"Kerusakan daun mencapai {severity_final:.1f}% ({sev_detail}) pada tanaman muda Umur {hst} Hari{weather_clause}. "
+                "Isolasi rumpun yang terinfeksi berat untuk mencegah penularan ke tanaman sehat di sekitarnya."
+            ),
+            "steps": [
+                "Segera cabut tanaman/rumpun dengan kerusakan terparah dan musnahkan di luar kebun.",
+                "Lindungi rumpun sehat di sekitarnya dan hentikan penyiraman daun dari atas.",
+                "Kurangi kelembapan berlebih dan pastikan air tidak menggenang.",
+                water_note,
+            ],
+            "impact": "Mencegah penularan menyeluruh ke petak tanaman muda.",
+        }
+        return {
+            "decision_code": "ISOLASI TANAMAN",
+            "decision_title": chosen["title"],
+            "decision_level": "DANGER_ROGUING",
+            "severity_category": sev_cat,
+            "recommendation": chosen["rec"],
+            "action_steps": chosen["steps"],
+            "economic_impact": chosen["impact"],
+        }
+
+    if stage_mode == "harvest_early":
+        specs = {
+            "brontok": {
+                "title": "BRONTOK RINGAN DI USIA PANEN — SORTIR BINTIL & JANGAN SEMPROT KIMIA!",
+                "rec": (
+                    f"Terdeteksi gejala ringan Karat Putih/Brontok ({sev_detail}) pada tanaman Usia Panen Umur {hst} Hari"
+                    f"{weather_clause}. Karena waktu panen sangat dekat, pestisida kimia DILARANG demi mencegah residu; "
+                    "petik daun berbintil agar spora tidak pecah saat kelembapan meningkat dan majukan panen bila cuaca lembap-panas."
+                ),
+                "steps": [
+                    f"Dilarang menyemprot pestisida kimia karena tanaman berumur {hst} Hari (menjaga sayur bebas residu).",
+                    "Petik dan pisahkan helai daun yang mulai berbintil putih kapur.",
+                    "Apabila terjadi kondisi lembap tinggi atau habis hujan langsung panas, majukan panen ke esok pagi.",
+                    water_note,
+                ],
+                "impact": "Menjaga keamanan pangan bebas residu sekaligus mencegah bintil Brontok melebar sebelum panen.",
+            },
+            "klorosis": {
+                "title": "KLOROSIS RINGAN DI USIA PANEN — SORTIR DAUN TUA TANPA KIMIA",
+                "rec": (
+                    f"Terdeteksi penguningan ringan sebesar {severity_final:.1f}% ({sev_detail}) pada tanaman Siap Panen "
+                    f"(Umur {hst} Hari){soil_clause}. Kondisi ini merupakan penuaan daun bawah atau penurunan serapan Nitrogen "
+                    "menjelang panen (bukan serangan spora aktif), sehingga cukup disortir saat ikat tanpa bahan kimia."
+                ),
+                "steps": [
+                    f"Tidak perlu menyemprot pestisida maupun pupuk daun kimia karena sudah Usia Panen ({hst} Hari).",
+                    "Jaga kelembapan tanah akar secukupnya agar daun tetap segar dan berbobot saat dipetik.",
+                    "Pisahkan helai daun bawah yang menguning saat mengikat hasil panen agar tampilan ikatan hijau merata.",
+                    water_note,
+                ],
+                "impact": "Mempertahankan kesegaran warna ikatan panen & 100% bebas residu kimia.",
+            },
+            "bercak_coklat": {
+                "title": "BERCAK COKLAT RINGAN DI USIA PANEN — SANITASI DAUN TANPA FUNGISIDA KIMIA",
+                "rec": (
+                    f"Terdeteksi bercak coklat ringan sebesar {severity_final:.1f}% ({sev_detail}) pada Usia Panen (Umur {hst} Hari)"
+                    f"{weather_clause}. Bercak nekrotik dapat melebar ke pucuk bila terkena hujan atau percikan tanah; karena "
+                    "penyemprotan fungisida kimia dilarang menjelang panen, pangkas daun berbercak dan hindari siram keras."
+                ),
+                "steps": [
+                    f"Dilarang menyemprot fungisida/pestisida kimia karena umur sudah {hst} Hari (batas aman panen).",
+                    "Buang helai daun yang memiliki bercak coklat agar tidak meluas atau membusuk di ikatan panen.",
+                    "Siram hanya di pangkal akar dan percepat panen bila hujan deras berpotensi memicu percikan tanah.",
+                    water_note,
+                ],
+                "impact": "Melindungi mutu visual pucuk daun siap panen tanpa residu fungisida.",
+            },
+            "campuran": {
+                "title": "GEJALA RINGAN INFEKSI GANDA DI USIA PANEN — SORTIR KETAT TANPA KIMIA",
+                "rec": (
+                    f"Terdeteksi gejala ringan dua patogen ({pathogen_detected}) sebesar {severity_final:.1f}% ({sev_detail}) "
+                    f"pada Usia Panen (Umur {hst} Hari){weather_clause}. Penyemprotan kimia dilarang dekat waktu panen, "
+                    "sehingga perlu pembuangan selektif daun berbintil maupun berbercak coklat dan kesiapan panen cepat."
+                ),
+                "steps": [
+                    f"Dilarang menyemprot pestisida kimia pada umur {hst} Hari.",
+                    "Petik dan singkirkan daun dengan bintil putih maupun bercak coklat ringan.",
+                    "Siapkan panen lebih awal dalam 1–2 hari bila kelembapan kebun tetap tinggi.",
+                    water_note,
+                ],
+                "impact": "Menjaga keamanan konsumsi & mencegah dua gejala ringan meluas sebelum panen.",
+            },
+        }
+        chosen = specs.get(disease_key) or {
+            "title": "GEJALA RINGAN DI USIA PANEN — JANGAN SEMPROT KIMIA!",
+            "rec": (
+                f"Tanaman berumur {hst} Hari (Usia Panen) menunjukkan gejala ringan {pathogen_detected} "
+                f"({severity_final:.1f}%){weather_clause}. DILARANG menyemprot pestisida kimia menjelang panen!"
+            ),
+            "steps": [
+                f"Jangan menyemprot pestisida kimia karena tanaman berumur {hst} Hari (mencegah residu racun).",
+                "Buang helai daun yang menunjukkan gejala ringan sebelum pengikatan.",
+                "Percepat jadwal panen apabila kondisi cuaca berisiko memperburuk gejala.",
+                water_note,
+            ],
+            "impact": "Sayur tetap aman dikonsumsi dan nilai jual terjaga.",
+        }
+        return {
+            "decision_code": "SIAP PANEN",
+            "decision_title": chosen["title"],
+            "decision_level": "WARNING_EARLY",
+            "severity_category": sev_cat,
+            "recommendation": chosen["rec"],
+            "action_steps": chosen["steps"],
+            "economic_impact": chosen["impact"],
+        }
+
+    # stage_mode == "harvest_danger" (PANEN DINI — adapted specifically per disease!)
+    specs = {
+        "brontok": {
+            "title": "PERINGATAN BRONTOK USIA PANEN: LAKUKAN PANEN DINI SEKARANG!",
+            "rec": (
+                f"Infeksi Karat Putih/Brontok (Albugo) pada kangkung Usia Panen (Umur {hst} Hari) telah mencapai "
+                f"{severity_final:.1f}% ({sev_detail}){weather_clause}. Pustula spora putih pada permukaan bawah daun "
+                "mudah pecah dan menulari rumpun sekitarnya dalam waktu singkat sehingga ikatan rentan ditolak pasar "
+                "akibat bercak kapur. Karena penyemprotan kimia dilarang di masa panen, PANEN DINI SEKARANG menjadi "
+                "keputusan terbaik untuk menyelamatkan daun sehat yang masih bernilai jual tanpa residu pestisida."
+            ),
+            "steps": [
+                f"Segera lakukan PANEN DINI hari ini pada petak bergejala (Umur {hst} Hari) sebelum bintil Brontok menyebar lebih luas.",
+                "Jangan menyemprot pestisida kimia — tidak dapat menghapus bintil yang sudah terbentuk dan meninggalkan residu berbahaya.",
+                "Saat mengikat hasil panen, sortir ketat dan pisahkan helai daun berbintil putih kapur agar ikatan tetap diterima pasar.",
+                "Setelah panen, bersihkan sisa tanaman dan jemur bedeng untuk mematikan spora Albugo sebelum tanam ulang.",
+            ],
+            "impact": "Menyelamatkan hasil panen bernilai jual dari wabah Brontok & menjaga sayur bebas residu.",
+        },
+        "klorosis": {
+            "title": "KLOROSIS BERAT DI USIA PANEN: SEGERA PANEN SEBELUM LAYU & SUSUT BOBOT!",
+            "rec": (
+                f"Penguningan daun (Klorosis) telah mencapai {severity_final:.1f}% ({sev_detail}) pada tanaman Usia Panen "
+                f"(Umur {hst} Hari){soil_clause}. Kerusakan setinggi ini pada umur panen bukan disebabkan ledakan spora jamur, "
+                "melainkan degradasi klorofil akibat kekurangan Nitrogen/hara atau stres akar air dan panas. Menunda panen "
+                "atau menyemprot pestisida di umur >=16 Hari tidak akan mengembalikan warna hijau daun secara ekonomis, "
+                "sehingga PANEN SEGERA (PANEN DINI) diperlukan sebelum daun menguning berubah layu/rontok."
+            ),
+            "steps": [
+                f"Segera panen petak kangkung (Umur {hst} Hari) sebelum daun yang menguning layu/mengering dan menurunkan bobot segar.",
+                "Jangan menyemprot pestisida atau fungisida karena penyebab terdeteksi adalah klorosis, bukan infeksi spora jamur.",
+                "Saat pengikatan, pisahkan helai daun tua yang menguning penuh agar tampilan ikatan tetap hijau segar dan seragam.",
+                "Evaluasi pemupukan Nitrogen dasar serta kestabilan air zona akar atas (3–5 cm) sebelum kloter tanam berikutnya.",
+            ],
+            "impact": "Menyelamatkan bobot segar & mutu visual panen tanpa pemborosan pestisida kimia.",
+        },
+        "bercak_coklat": {
+            "title": "BERCAK COKLAT MELUAS DI USIA PANEN: LAKUKAN PANEN DINI & SORTIR PUCUK!",
+            "rec": (
+                f"Kerusakan Bercak Coklat / Cercospora telah mencapai {severity_final:.1f}% ({sev_detail}) pada kangkung Usia Panen "
+                f"(Umur {hst} Hari){weather_clause}. Jaringan daun yang sudah mengalami nekrosis coklat tidak dapat pulih hijau "
+                "kembali dan berisiko membusuk atau merembet ke daun muda bila terkena kelembapan/percikan tanah. Karena fungisida "
+                "kimia dilarang pada umur >=16 Hari, PANEN DINI SEKARANG paling tepat untuk menyelamatkan pucuk dan batang sehat."
+            ),
+            "steps": [
+                f"Segera lakukan PANEN DINI hari ini untuk memanen batang dan pucuk sehat sebelum nekrosis coklat meluas.",
+                f"Dilarang menyemprot fungisida kimia pada Umur {hst} Hari demi menjaga sayuran aman bebas residu.",
+                "Pangkas dan pisahkan seluruh daun yang berbercak coklat/mengering saat menyortir ikatan; hindari menyiram daun sebelum panen.",
+                "Setelah panen selesai, bersihkan serasah daun coklat dari permukaan tanah serta perbaiki drainase bedeng untuk memutus inokulum Cercospora.",
+            ],
+            "impact": "Mencegah perluasan bercak nekrotik/busuk ke pucuk sehat & mempertahankan hasil panen tanpa residu kimia.",
+        },
+        "campuran": {
+            "title": "INFEKSI GANDA DI USIA PANEN: LAKUKAN PANEN DINI & SORTIR KETAT SEKARANG!",
+            "rec": (
+                f"Terdeteksi infeksi ganda aktif ({pathogen_detected}) dengan kerusakan {severity_final:.1f}% ({sev_detail}) "
+                f"pada kangkung Usia Panen (Umur {hst} Hari){weather_clause}. Gabungan pecahnya pustula putih (Albugo) di bawah "
+                "daun dan nekrosis jaringan coklat (Cercospora) menurunkan mutu daun secara cepat dari dua jalur penularan. "
+                "Dengan larangan penyemprotan kimia menjelang panen, PANEN DINI dan sortir ketat adalah langkah paling aman."
+            ),
+            "steps": [
+                f"Segera lakukan PANEN DINI hari ini pada petak bergejala (Umur {hst} Hari) sebelum kerusakan merata ke pucuk sehat.",
+                "Dilarang menyemprot pestisida atau fungisida kimia pada umur panen untuk menghindari residu berbahaya.",
+                "Sortir ketat saat pengikatan: pisahkan helai daun yang berbintil putih maupun berbercak coklat dari ikatan layak jual.",
+                "Bersihkan total sisa tanaman dan lakukan penjemuran/sanitasi bedeng sebelum tanam ulang untuk memutus spora ganda.",
+            ],
+            "impact": "Membatasi kerugian akibat ko-infeksi Albugo + Cercospora & menjaga hasil jual bebas residu.",
+        },
+    }
+    chosen = specs.get(disease_key) or {
+        "title": "PERINGATAN PANEN: LAKUKAN PANEN DINI SEKARANG!",
+        "rec": (
+            f"Terdeteksi {pathogen_detected} dengan kerusakan {severity_final:.1f}% ({sev_detail}) pada Umur {hst} Hari "
+            f"(Usia Panen){weather_clause}. Penundaan panen berisiko memperluas kerusakan mutu daun, sementara pestisida "
+            "kimia dilarang menjelang panen; lakukan PANEN DINI untuk menyelamatkan rumpun yang masih sehat."
+        ),
+        "steps": [
+            f"Segera lakukan PANEN DINI hari ini pada petak bergejala (Umur {hst} Hari).",
+            "Jangan menyemprot pestisida kimia karena usia panen rentan meninggalkan residu.",
+            "Pisahkan helai daun yang rusak/berbercak saat mengikat hasil panen.",
+            "Bersihkan dan jemur lahan setelah panen sebelum memulai kloter berikutnya.",
+        ],
+        "impact": "Menyelamatkan hasil panen bernilai jual & bebas biaya/residu pestisida.",
+    }
+    return {
+        "decision_code": "PANEN DINI",
+        "decision_title": chosen["title"],
+        "decision_level": "DANGER_HARVEST",
+        "severity_category": sev_cat,
+        "recommendation": chosen["rec"],
+        "action_steps": chosen["steps"],
+        "economic_impact": chosen["impact"],
+    }
+
+
 def _select_multimodal_decision(
     severity_top: float,
     severity_bottom: float,
@@ -331,11 +746,14 @@ def _select_multimodal_decision(
     hst: int,
     variety: str,
     temperature: float,
+    humidity: float,
     soil_moisture: float,
     post_rain_heat_spike: bool,
     phase_info: Dict[str, Any],
     sev_cat: str,
     topsoil_dry: bool,
+    top_disease_key: Optional[str] = None,
+    bottom_disease_key: Optional[str] = None,
 ) -> Dict[str, Any]:
 
     # CASE A: No pathogen lesions detected on either leaf surface (Severity == 0%)
@@ -400,97 +818,41 @@ def _select_multimodal_decision(
             "economic_impact": "Pertumbuhan optimal dan bebas biaya pestisida.",
         }
 
-    # CASE B: Pathogen lesions detected (Severity > 0%)
+    # CASE B: Pathogen lesions / leaf damage detected (Severity > 0%)
+    disease_key = _resolve_primary_disease_key(
+        pathogen_detected, top_disease_key, bottom_disease_key
+    )
+    weather_clause, soil_clause = _build_sensor_risk_clauses(
+        temperature=temperature,
+        humidity=humidity,
+        soil_moisture=soil_moisture,
+        post_rain_heat_spike=post_rain_heat_spike,
+        topsoil_dry=topsoil_dry,
+    )
     water_note = (
-        f"Catatan Air: Lembab Tanah juga terdeteksi kering ({soil_moisture:.0f}%). Siram area akar tanpa membasahi daun."
+        f"Catatan Air: Lembab Tanah terdeteksi kering ({soil_moisture:.0f}%). Siram perlahan area akar tanpa membasahi daun."
         if topsoil_dry
-        else f"Kondisi Air: Lembab Tanah saat ini cukup ({soil_moisture:.0f}%)."
+        else f"Kondisi Air: Lembab Tanah terpantau {soil_moisture:.0f}% (hindari menyiram kanopi agar daun tetap kering)."
     )
 
-    # Young / Vegetative Plants (Umur < 16 Hari)
     if hst < 16:
-        if severity_final <= 5.0:
-            # Condition 4: Infeksi Dini pada Tanaman Muda (0.1% - 5.0%, Umur < 16 Hari)
-            return {
-                "decision_code": "GEJALA AWAL",
-                "decision_title": f"GEJALA AWAL TERDETEKSI ({pathogen_detected}) — RAWAT TERARAH",
-                "decision_level": "WARNING_EARLY",
-                "severity_category": sev_cat,
-                "recommendation": (
-                    f"Terdeteksi gejala awal {pathogen_detected} dengan tingkat kerusakan ringan "
-                    f"(Atas: {severity_top:.1f}%, Bawah: {severity_bottom:.1f}%, Total: {severity_final:.1f}%) "
-                    f"pada tanaman Umur {hst} Hari. Segera pangkas daun yang sakit agar tidak menular."
-                ),
-                "action_steps": [
-                    "Petik dan buang jauh dari kebun helai daun yang mulai berbintil putih atau bercak coklat.",
-                    "Semprotkan fungisida/agen hayati secara terarah hanya pada area tanaman yang bergejala (terutama bagian bawah daun).",
-                    "Hindari menyiram dari atas daun pada sore/malam hari agar penyakit tidak menyebar.",
-                    water_note,
-                ],
-                "economic_impact": "Penanganan cepat menyelamatkan >95% tanaman lainnya.",
-            }
-        else:
-            # Condition 5: Infeksi Sedang/Berat pada Tanaman Muda (> 5.0%, Umur < 16 Hari)
-            return {
-                "decision_code": "ISOLASI TANAMAN",
-                "decision_title": f"PENYAKIT MENYEBAR ({pathogen_detected}) — CABUT RUMPUN SAKIT!",
-                "decision_level": "DANGER_ROGUING",
-                "severity_category": sev_cat,
-                "recommendation": (
-                    f"Kerusakan daun telah mencapai {severity_final:.1f}% pada tanaman yang masih muda (Umur {hst} Hari). "
-                    "Segera cabut tanaman yang sakit parah agar spora tidak menulari seluruh petak dalam 24 jam!"
-                ),
-                "action_steps": [
-                    "Segera cabut tanaman/rumpun yang berbintil parah dan musnahkan di luar area kebun.",
-                    "Berikan perawatan pelindung pada tanaman sehat di sekelilingnya agar penularan terputus.",
-                    "Kurangi kelembapan berlebih dan pastikan air tidak menggenang.",
-                    water_note,
-                ],
-                "economic_impact": "Mencegah penularan total ke seluruh bedeng.",
-            }
-
-    # Mature / Ready-to-Harvest Plants (Umur >= 16 Hari)
+        stage_mode = "young_early" if severity_final <= 5.0 else "young_spread"
     else:
-        if severity_final <= 5.0:
-            # Condition 6: Gejala Ringan di Usia Siap Panen (0.1% - 5.0%, Umur >= 16 Hari)
-            return {
-                "decision_code": "SIAP PANEN",
-                "decision_title": "GEJALA RINGAN DI USIA PANEN — JANGAN SEMPROT KIMIA!",
-                "decision_level": "WARNING_EARLY",
-                "severity_category": sev_cat,
-                "recommendation": (
-                    f"Tanaman sudah berumur {hst} Hari (Usia Panen) dengan gejala ringan {pathogen_detected} "
-                    f"({severity_final:.1f}%). DILARANG menyemprot pestisida kimia karena sayur sudah dekat waktu panen!"
-                ),
-                "action_steps": [
-                    f"Jangan menyemprot pestisida kimia karena tanaman sudah berumur {hst} Hari (mencegah residu racun pada sayur).",
-                    "Buang helai daun yang memiliki bercak/bintil ringan.",
-                    "Jika cuaca lembab atau habis hujan langsung panas, segera majukan jadwal panen besok pagi.",
-                    water_note,
-                ],
-                "economic_impact": "Sayur tetap aman dikonsumsi dan nilai jual terjaga.",
-            }
-        else:
-            # Condition 7: Penyelamatan Ekonomi / Panen Dini (> 5.0%, Umur >= 16 Hari)
-            return {
-                "decision_code": "PANEN DINI",
-                "decision_title": "PERINGATAN EKONOMI: LAKUKAN PANEN DINI SEKARANG!",
-                "decision_level": "DANGER_HARVEST",
-                "severity_category": sev_cat,
-                "recommendation": (
-                    f"Terdeteksi {pathogen_detected} dengan kerusakan {severity_final:.1f}% "
-                    f"(Atas: {severity_top:.1f}%, Bawah: {severity_bottom:.1f}%) pada kangkung Umur {hst} Hari (Usia Panen). "
-                    "Penyakit dapat menyebar 2x lipat dalam <24 jam! Rekomendasi terbaik: PANEN DINI SEKARANG "
-                    "agar tidak rugi gagal panen 50% dan sayur tetap bebas racun pestisida!"
-                ),
-                "action_steps": [
-                    f"Segera lakukan PANEN DINI hari ini pada petak kangkung (Umur {hst} Hari) sebelum penyakit merusak daun sehat lainnya.",
-                    "Jangan menyemprotkan pestisida kimia — menyemprot di usia panen hanya membuang biaya dan meninggalkan residu berbahaya.",
-                    "Saat mengikat hasil panen, pisahkan helai daun yang berbintil putih agar kualitas ikatan tetap bagus.",
-                    "Setelah dipanen, jemur/bersihkan lahan sebelum menanam kloter berikutnya.",
-                ],
-                "economic_impact": "Menyelamatkan hasil panen (Mencegah kerugian 50% dibuang) & hemat biaya pestisida.",
-            }
+        stage_mode = "harvest_early" if severity_final <= 5.0 else "harvest_danger"
+
+    return _build_disease_specific_decision(
+        stage_mode=stage_mode,
+        disease_key=disease_key,
+        severity_top=severity_top,
+        severity_bottom=severity_bottom,
+        severity_final=severity_final,
+        pathogen_detected=pathogen_detected,
+        hst=hst,
+        sev_cat=sev_cat,
+        water_note=water_note,
+        weather_clause=weather_clause,
+        soil_clause=soil_clause,
+    )
 
 
 def evaluate_multimodal_decision(
@@ -509,7 +871,7 @@ def evaluate_multimodal_decision(
 ) -> Dict[str, Any]:
     """
     Execute the 7-Condition Multimodal Decision Matrix combining:
-    - Dual-Surface AI Severity (Top + Bottom)
+    - Dual-Surface AI Severity (Top + Bottom) & Disease-Specific Handling
     - Lembab Tanah (3-5 cm depth)
     - Canopy Microclimate & Post-Rain Heat Spike
     - Plant Age in Days (Umur Hari)
@@ -528,11 +890,14 @@ def evaluate_multimodal_decision(
         hst=hst,
         variety=variety,
         temperature=temperature,
+        humidity=humidity,
         soil_moisture=soil_moisture,
         post_rain_heat_spike=post_rain_heat_spike,
         phase_info=phase_info,
         sev_cat=sev_cat,
         topsoil_dry=topsoil_dry,
+        top_disease_key=top_disease_key,
+        bottom_disease_key=bottom_disease_key,
     )
     cause_target = pathogen_detected if severity_final > 0.0 else "Tidak Ada Penyakit (Daun Sehat)"
     result["disease_cause"] = get_disease_cause_info(

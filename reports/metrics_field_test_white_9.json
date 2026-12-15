@@ -1,7 +1,7 @@
 {
   "tag": "field_test_white_9",
   "test_dir": "C:\\Users\\MyBook Hype AMD\\Documents\\AIOTbinus\\dataset\\field_test_white",
-  "evaluated_at": "2026-12-13 20:56:07",
+  "evaluated_at": "2026-12-13 23:18:28",
   "num_samples": 9,
   "multi_class_metrics": {
     "accuracy": 1.0,
@@ -81,8 +81,8 @@
     "disease_f1": 1.0
   },
   "operational_diagnostics": {
-    "mean_latency_ms": 251.24,
-    "p95_latency_ms": 425.9,
+    "mean_latency_ms": 417.8,
+    "p95_latency_ms": 557.46,
     "mean_severity_on_healthy_pct": 0.0,
     "mean_severity_on_diseased_pct": 3.05
   },

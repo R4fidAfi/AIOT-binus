@@ -1,6 +1,6 @@
 ## Laporan Metrik Evaluasi Model (Data Uji Terpisah: cleaned_test_94)
 - **Folder Uji:** `C:\Users\MyBook Hype AMD\Documents\AIOTbinus\dataset\cleaned_kangkung_dataset\test`
-- **Waktu Evaluasi:** `2026-12-13 20:56:23` | **Total Sampel:** `94` citra
+- **Waktu Evaluasi:** `2026-12-13 23:18:24` | **Total Sampel:** `94` citra
 
 ### 1. Metrik Klasifikasi 4 Kelas
 - **Overall Accuracy:** **100.00%**
@@ -27,6 +27,6 @@
 - **Healthy Specificity:** **100.00%** | **Healthy False Positive Rate (FPR):** **0.00%**
 
 ### 4. Diagnostik Operasional Pipeline
-- **Latensi Rata-rata:** `95.66 ms/citra` (P95: `118.11 ms`)
+- **Latensi Rata-rata:** `205.01 ms/citra` (P95: `356.37 ms`)
 - **Rata-rata Severity pada Daun Sehat:** `0.0%`
-- **Rata-rata Severity pada Daun Sakit:** `28.14%`
+- **Rata-rata Severity pada Daun Sakit:** `27.48%`
